@@ -9,3 +9,5 @@ ssh_host_*
 *.pem
 *.ppk
 *.pub
+
+/docs/DOCUMENTACAO.md

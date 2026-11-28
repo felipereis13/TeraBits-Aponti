@@ -1,6 +1,6 @@
 FROM docker:29.8.0-dind
 
-RUN apk add --no-cache openssh-server openssh-keygen \
+RUN apk add --no-cache --upgrade openssh-client-common openssh-server openssh-keygen \
     && (getent group docker >/dev/null || addgroup -S docker) \
     && adduser -D -s /bin/sh deployer \
     && addgroup deployer docker \
