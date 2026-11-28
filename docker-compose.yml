@@ -1,0 +1,46 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Defina POSTGRES_DB no .env}
+      POSTGRES_USER: ${POSTGRES_USER:?Defina POSTGRES_USER no .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no .env}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  vps-simulada:
+    build: ./infra/vps-simulada
+    privileged: true
+    environment:
+      DOCKER_TLS_CERTDIR: ""
+    ports:
+      - "127.0.0.1:${VPS_SSH_PORT:-2222}:22"
+      - "127.0.0.1:4000-4099:4000-4099"
+    volumes:
+      - type: bind
+        source: ${VPS_SSH_PUBLIC_KEY_PATH:?Defina VPS_SSH_PUBLIC_KEY_PATH no .env}
+        target: /run/terabits/deployer.pub
+        read_only: true
+        bind:
+          create_host_path: false
+      - vps-ssh-keys:/var/lib/terabits/ssh
+      - vps-docker-data:/var/lib/docker
+      - vps-containerd-data:/var/lib/containerd
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 \"$$(cat /run/sshd.pid)\" && docker --host=unix:///var/run/docker.sock info >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  postgres-data:
+  vps-ssh-keys:
+  vps-docker-data:
+  vps-containerd-data:
