@@ -1,0 +1,14 @@
+Port 22
+HostKey /var/lib/terabits/ssh/etc/ssh/ssh_host_ed25519_key
+PidFile /run/sshd.pid
+
+AllowUsers deployer
+PermitRootLogin no
+PubkeyAuthentication yes
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+StrictModes yes
+AuthorizedKeysFile .ssh/authorized_keys
+
+Subsystem sftp internal-sftp

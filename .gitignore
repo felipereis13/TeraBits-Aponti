@@ -1,1 +1,13 @@
-teste
+.env
+.env.*
+!.env.example
+
+.ssh/
+id_*
+ssh_host_*
+*.key
+*.pem
+*.ppk
+*.pub
+
+/docs/DOCUMENTACAO.md
