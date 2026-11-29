@@ -6,42 +6,53 @@ Plataforma self-service de deploy para pequenas e médias empresas, em construç
 
 - Configuração local do PostgreSQL com volume persistente.
 - Configuração de uma VPS simulada com acesso por chave SSH e Docker interno.
-- Interface web, API, conexão com o GitHub e deploy automatizado em construção.
+- Cadastro, login, logout e acesso a um dashboard autenticado.
+- Conexão com o GitHub e deploy automatizado em construção.
 
 ## Como funciona
 
-O Docker Compose define o PostgreSQL e a VPS simulada. O PostgreSQL será usado pela API, e a VPS receberá os contêineres dos projetos. A execução dos dois serviços nesta etapa está **não verificada**.
+A interface web usa a API para criar contas e autenticar usuários. A API guarda os dados no PostgreSQL do Docker Compose. A VPS simulada será usada para executar os contêineres dos projetos.
 
 ## Stack
 
-- Infraestrutura desta etapa: Docker, Docker Compose, Linux, PostgreSQL e OpenSSH.
-- Em construção: React, TypeScript, Vite, Tailwind CSS, Node.js, Express, Prisma, GitHub Actions, GHCR e Paketo.
+- Frontend: React, TypeScript, Vite, Tailwind CSS e React Router.
+- Backend: Node.js, TypeScript, Express, Prisma e PostgreSQL.
+- Infraestrutura: Docker, Docker Compose, Linux e OpenSSH. GitHub Actions, GHCR e Paketo estão em construção.
 
 ## Pré-requisitos
 
 - Docker Engine com contêineres Linux e Docker Compose. No Windows, use Docker Desktop no modo de contêineres Linux.
-- Cliente OpenSSH com `ssh` e `ssh-keygen`.
-- Portas locais `5432`, `2222` e `4000–4099` disponíveis. As duas primeiras podem ser alteradas no `.env`.
+- Node.js 22.13 ou superior na linha 22, ou Node.js 24, com npm.
+- Cliente OpenSSH com `ssh` e `ssh-keygen` para usar a VPS simulada.
 
 ## Instalação e execução
 
-Na raiz do repositório, execute no PowerShell:
+Na raiz do repositório, crie o `.env` se ele ainda não existir e instale as dependências.
 
 ```powershell
-Copy-Item .env.example .env
-New-Item -ItemType Directory -Force .ssh | Out-Null
-ssh-keygen -t ed25519 -f .ssh/terabits_vps
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+npm --prefix=apps/api ci
+npm --prefix=apps/web ci
 ```
 
-Defina uma senha local em `POSTGRES_PASSWORD` no `.env`. Em seguida, execute:
+Preencha `POSTGRES_PASSWORD` e configure `JWT_SECRET` com um valor aleatório de pelo menos 32 bytes. Em seguida, inicie o banco, aplique as migrations e suba a API.
 
 ```powershell
-docker info
+docker compose up -d --wait postgres
+npm --prefix=apps/api run db:migrate
+npm --prefix=apps/api run dev
+```
+
+Em outro terminal, execute `npm --prefix=apps/web run dev` e abra [http://127.0.0.1:5173](http://127.0.0.1:5173).
+
+Para usar a VPS simulada, gere o par de chaves abaixo se ele ainda não existir, confirme `VPS_SSH_PUBLIC_KEY_PATH` no `.env` e suba os serviços.
+
+```powershell
+New-Item -ItemType Directory -Force .ssh | Out-Null
+ssh-keygen -t ed25519 -f .ssh/terabits_vps
 docker compose up -d
 docker compose ps
 ```
-
-Com o daemon disponível, o resultado esperado é `postgres` e `vps-simulada` com estado `healthy`. Aguarde alguns segundos se o estado inicial for `starting`.
 
 ## Variáveis de ambiente
 
@@ -49,12 +60,14 @@ Use o [`.env.example`](.env.example) como referência para as credenciais locais
 
 ## Uso básico
 
-Confirme que `deployer` consegue acessar o Docker da VPS simulada. Use o valor de `VPS_SSH_PORT` se tiver alterado a porta padrão.
+Abra a interface, crie uma conta e entre para acessar o dashboard. Use **Sair** para encerrar a sessão no navegador.
+
+Para verificar o Docker da VPS simulada, use a porta de `VPS_SSH_PORT` caso tenha alterado o padrão.
 
 ```powershell
 $knownHosts = (New-TemporaryFile).FullName
 try {
-    ssh -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$knownHosts" -i .ssh/terabits_vps -p 2222 deployer@localhost "docker ps"
+    ssh -4 -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$knownHosts" -i .ssh/terabits_vps -p 2222 deployer@127.0.0.1 "docker ps"
 } finally {
     Remove-Item -LiteralPath $knownHosts
 }
@@ -64,22 +77,19 @@ O comando deve terminar com código `0` e listar os contêineres do Docker inter
 
 ## Testes
 
-Os testes automatizados estão em construção. Os [testes de aceite da infraestrutura](docs/DOCUMENTACAO.md#10-testes) cobrem inicialização, SSH, acesso ao Docker interno, publicação HTTP e persistência do banco. Nesta etapa, a execução ficou **não verificada** após falha em `docker info`.
+- `npm --prefix=apps/api test` executa a suíte de integração com um PostgreSQL isolado.
+- `npm --prefix=apps/web run lint` verifica o código do frontend.
+- `npm --prefix=apps/web run build` verifica o TypeScript e gera o frontend em `apps/web/dist`.
 
 ## Estrutura de pastas
 
 ```text
-apps/api/           API em construção
-apps/web/           Interface web em construção
+apps/api/           API e testes de integração
+apps/web/           Interface web
 infra/vps-simulada/ Imagem e configuração da VPS simulada
 infra/builder/      Scripts de build em construção
 .github/workflows/  Workflows em construção
-docs/               Documentação técnica
 ```
-
-## Documentação
-
-[Documentação técnica](docs/DOCUMENTACAO.md)
 
 ## Autor
 
