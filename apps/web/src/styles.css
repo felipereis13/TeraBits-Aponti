@@ -1,0 +1,18 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Segoe UI", system-ui, sans-serif;
+  --color-forest-950: #101713;
+  --color-forest-900: #151f19;
+  --color-forest-800: #25352b;
+  --color-mint-300: #a5edb6;
+  --color-mint-200: #c5f4ce;
+  --color-concrete-300: #b2c1b7;
+  --color-concrete-100: #eff5ef;
+}
+
+@layer base {
+  body {
+    @apply bg-forest-950 font-sans text-concrete-100 antialiased;
+  }
+}

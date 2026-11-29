@@ -14,3 +14,4 @@ ssh_host_*
 node_modules/
 /apps/api/dist/
 /apps/api/src/generated/
+/apps/web/dist/
