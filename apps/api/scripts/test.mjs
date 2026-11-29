@@ -32,19 +32,39 @@ async function waitForPostgres() {
   throw new Error("O PostgreSQL isolado não ficou pronto dentro de 60 segundos.");
 }
 
+function validateTestUrl(value) {
+  const url = URL.parse(value);
+  if (
+    !url ||
+    url.protocol !== "postgresql:" ||
+    url.hostname !== "127.0.0.1" ||
+    !url.port ||
+    url.search ||
+    url.hash ||
+    !/^\/terabits_test_[a-f0-9]{32}$/.test(url.pathname)
+  ) {
+    throw new Error("TERABITS_TEST_DATABASE_URL deve apontar para um PostgreSQL de teste no loopback.");
+  }
+  return url.href;
+}
+
 try {
-  docker([
-    "run", "--rm", "--detach", "--name", name, "--publish", "127.0.0.1::5432",
-    "--env", "POSTGRES_DB", "--env", "POSTGRES_USER", "--env", "POSTGRES_PASSWORD", "postgres:17",
-  ], { env: dockerEnv });
-  started = true;
-  await waitForPostgres();
+  let testUrl = process.env.TERABITS_TEST_DATABASE_URL;
+  if (testUrl === undefined) {
+    docker([
+      "run", "--rm", "--detach", "--name", name, "--publish", "127.0.0.1::5432",
+      "--env", "POSTGRES_DB", "--env", "POSTGRES_USER", "--env", "POSTGRES_PASSWORD", "postgres:17",
+    ], { env: dockerEnv });
+    started = true;
+    await waitForPostgres();
 
-  const address = docker(["port", name, "5432/tcp"]);
-  const port = /^127\.0\.0\.1:(\d+)$/.exec(address)?.[1];
-  if (!port) throw new Error("O Docker não publicou o PostgreSQL de teste no loopback.");
+    const address = docker(["port", name, "5432/tcp"]);
+    const port = /^127\.0\.0\.1:(\d+)$/.exec(address)?.[1];
+    if (!port) throw new Error("O Docker não publicou o PostgreSQL de teste no loopback.");
+    testUrl = `postgresql://${user}:${password}@127.0.0.1:${port}/${db}`;
+  }
 
-  const url = `postgresql://${user}:${password}@127.0.0.1:${port}/${db}`;
+  const url = validateTestUrl(testUrl);
   const env = {
     ...process.env,
     DATABASE_URL: url,
@@ -54,8 +74,11 @@ try {
   runNode("node_modules/prisma/build/index.js", ["generate"], env);
   runNode("node_modules/prisma/build/index.js", ["migrate", "deploy"], env);
   runNode("node_modules/vitest/vitest.mjs", ["run"], env);
-} catch {
-  console.error("O comando de teste não foi concluído. Consulte a saída do Docker, Prisma ou Vitest acima.");
+} catch (error) {
+  if (error instanceof Error && !("status" in error)) {
+    console.error(error.message);
+  }
+  console.error("O comando de teste não foi concluído. Confira o PostgreSQL de teste e a saída do Prisma ou Vitest.");
   process.exitCode = 1;
 } finally {
   if (started) {
