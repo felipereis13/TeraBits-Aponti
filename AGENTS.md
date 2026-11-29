@@ -29,6 +29,7 @@ Plataforma self-service de deploy (estilo Vercel/Render) para PME.
 ## Regras de teste
 - Teste de integração chama a rota de verdade com banco de teste separado. Mocke apenas o que é externo e remoto (API do GitHub, GHCR). Banco, regras de negócio e a VPS simulada rodam de verdade.
 - Proibido apagar, pular ou afrouxar teste para fazê-lo passar. Se um teste parecer errado, pare e me pergunte.
+- Todo PR precisa passar no `ci.yml`.
 
 ## Documentação
 - README.md só no formato padrão: nome e descrição, funcionalidades, como funciona (resumo), stack, pré-requisitos, instalação e execução, variáveis de ambiente (apontando para .env.example), uso básico, testes, estrutura de pastas, link para docs/DOCUMENTACAO.md e autor. Nada de decisões nem detalhes internos no README.
@@ -50,5 +51,6 @@ Execute a partir da raiz do repositório, com o `.env` configurado conforme o RE
 
 - Instalar: `npm --prefix=apps/api ci` e `npm --prefix=apps/web ci`.
 - Subir: `docker compose up -d --wait postgres` e `npm --prefix=apps/api run db:migrate`. Depois, execute `npm --prefix=apps/api run dev` e `npm --prefix=apps/web run dev` em terminais separados. Para subir também a VPS simulada, execute `docker compose up -d`.
-- Testar: `npm --prefix=apps/api test`. Para conferir o frontend, abra `http://127.0.0.1:5173/dashboard` sem sessão e teste cadastro, login e logout pela interface.
-- Lint: `npm --prefix=apps/web run lint`. Para verificar os tipos da API, execute `npm --prefix=apps/api run build`.
+- Testar: `npm --prefix=apps/api test`. Para conferir o frontend, abra `http://127.0.0.1:5173/dashboard` sem sessão e teste cadastro, login e logout pela interface. Os testes com a VPS simulada dos prompts 7 e 8 rodam localmente.
+- Lint: `npm --prefix=apps/api run lint` e `npm --prefix=apps/web run lint`. O lint da API usa a configuração e as dependências instaladas em `apps/web`.
+- Build: `npm --prefix=apps/api run build` e `npm --prefix=apps/web run build`.
