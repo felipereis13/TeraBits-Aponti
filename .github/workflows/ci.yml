@@ -26,7 +26,7 @@ jobs:
           POSTGRES_PASSWORD: terabits_ci_only
           POSTGRES_DB: terabits_test_00000000000000000000000000000000
         ports:
-          - 5432/tcp
+          - 5432:5432/tcp
         options: >-
           --health-cmd "pg_isready -U terabits_ci -d terabits_test_00000000000000000000000000000000"
           --health-interval 5s
@@ -51,8 +51,7 @@ jobs:
       - name: Testes de integração da API
         run: npm --prefix=apps/api test
         env:
-          TERABITS_TEST_DATABASE_URL: postgresql://terabits_ci:terabits_ci_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/terabits_test_00000000000000000000000000000000
-
+          TERABITS_TEST_DATABASE_URL: postgresql://terabits_ci:terabits_ci_only@127.0.0.1:5432/terabits_test_00000000000000000000000000000000
   web:
     runs-on: ubuntu-latest
     steps:
