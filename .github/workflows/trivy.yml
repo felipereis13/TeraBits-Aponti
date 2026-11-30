@@ -1,0 +1,40 @@
+name: Trivy
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        id: trivy
+        with:
+          version: v0.76.2
+      - name: Verificar dependências da API
+        run: >-
+          trivy fs --scanners vuln --include-dev-deps --severity HIGH,CRITICAL
+          --ignore-unfixed --exit-code 1 apps/api/package-lock.json
+      - name: Verificar dependências do web
+        if: ${{ !cancelled() && steps.trivy.outcome == 'success' }}
+        run: >-
+          trivy fs --scanners vuln --include-dev-deps --severity HIGH,CRITICAL
+          --ignore-unfixed --exit-code 1 apps/web/package-lock.json
+      - name: Relatar achados no Dockerfile
+        if: ${{ !cancelled() && steps.trivy.outcome == 'success' }}
+        run: trivy config --severity HIGH,CRITICAL infra/vps-simulada/Dockerfile
+      - name: Relatar achados no Docker Compose
+        if: ${{ !cancelled() && steps.trivy.outcome == 'success' }}
+        run: >-
+          trivy config --severity HIGH,CRITICAL --misconfig-scanners yaml
+          --config-check .github/trivy/compose.rego --check-namespaces user
+          docker-compose.yml
