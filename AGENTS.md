@@ -32,7 +32,7 @@ Plataforma self-service de deploy (estilo Vercel/Render) para PME.
 
 ## Documentação
 - README.md só no formato padrão: nome e descrição, funcionalidades, como funciona (resumo), stack, pré-requisitos, instalação e execução, variáveis de ambiente (apontando para .env.example), uso básico, testes, estrutura de pastas, link para docs/DOCUMENTACAO.md e autor. Nada de decisões nem detalhes internos no README.
-- Todo o resto fica em docs/DOCUMENTACAO.md, seguindo as seções definidas lá. Ao concluir cada prompt, antes do commit final, atualize as seções afetadas e acrescente uma linha no Histórico dos prompts (prompt, branch, resultado dos testes).
+- Todo o resto fica em docs/DOCUMENTACAO.md. Esse arquivo é SOMENTE LOCAL: está no .gitignore e nunca deve ser versionado, commitado nem enviado ao GitHub. Não o remova do .gitignore. Ao concluir cada prompt, atualize só as seções afetadas, de forma curta, e acrescente uma linha no Histórico dos prompts.
 - Documente só o que existe no código e foi verificado. Se algo não foi verificado, escreva "não verificado". Bugs encontrados vão na seção Bugs conhecidos, não são corrigidos fora do escopo do prompt.
 
 ## Regras de trabalho
@@ -45,4 +45,10 @@ Plataforma self-service de deploy (estilo Vercel/Render) para PME.
 - Ao final, liste como eu verifico que funcionou (comandos e resultado esperado).
 
 ## Comandos
-(preencher após os prompts 2 e 3: instalar, subir, testar, lint)
+
+Execute a partir da raiz do repositório, com o `.env` configurado conforme o README.
+
+- Instalar: `npm --prefix=apps/api ci` e `npm --prefix=apps/web ci`.
+- Subir: `docker compose up -d --wait postgres` e `npm --prefix=apps/api run db:migrate`. Depois, execute `npm --prefix=apps/api run dev` e `npm --prefix=apps/web run dev` em terminais separados. Para subir também a VPS simulada, execute `docker compose up -d`.
+- Testar: `npm --prefix=apps/api test`. Para conferir o frontend, abra `http://127.0.0.1:5173/dashboard` sem sessão e teste cadastro, login e logout pela interface.
+- Lint: `npm --prefix=apps/web run lint`. Para verificar os tipos da API, execute `npm --prefix=apps/api run build`.

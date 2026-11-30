@@ -11,3 +11,7 @@ ssh_host_*
 *.pub
 
 /docs/DOCUMENTACAO.md
+node_modules/
+/apps/api/dist/
+/apps/api/src/generated/
+/apps/web/dist/
