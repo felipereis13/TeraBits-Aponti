@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: ['**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref && format('refs/heads/{0}', github.head_ref) || github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '22.20.0'
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: terabits_ci
+          POSTGRES_PASSWORD: terabits_ci_only
+          POSTGRES_DB: terabits_test_00000000000000000000000000000000
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U terabits_ci -d terabits_test_00000000000000000000000000000000"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            apps/api/package-lock.json
+            apps/web/package-lock.json
+      - run: npm --prefix=apps/api ci
+      - name: Instalar ferramentas de lint compartilhadas
+        run: npm --prefix=apps/web ci
+      - run: npm --prefix=apps/api run lint
+      - run: npm --prefix=apps/api run build
+      - name: Testes de integração da API
+        run: npm --prefix=apps/api test
+        env:
+          TERABITS_TEST_DATABASE_URL: postgresql://terabits_ci:terabits_ci_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/terabits_test_00000000000000000000000000000000
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm --prefix=apps/web ci
+      - run: npm --prefix=apps/web run lint
+      - run: npm --prefix=apps/web run build
