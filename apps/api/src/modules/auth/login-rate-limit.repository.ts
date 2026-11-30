@@ -1,4 +1,4 @@
-import type { PrismaClient } from "../generated/prisma/client.js";
+import type { PrismaClient } from "../../generated/prisma/client.js";
 
 export class LoginRateLimitRepository {
   constructor(private readonly db: PrismaClient) {}
