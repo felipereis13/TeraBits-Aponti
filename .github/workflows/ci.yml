@@ -52,7 +52,6 @@ jobs:
         run: npm --prefix=apps/api test
         env:
           TERABITS_TEST_DATABASE_URL: postgresql://terabits_ci:terabits_ci_only@127.0.0.1:5432/terabits_test_00000000000000000000000000000000
-
   web:
     runs-on: ubuntu-latest
     steps:
