@@ -25,6 +25,9 @@ Plataforma self-service de deploy (estilo Vercel/Render) para PME.
 - Todo valor de entrada que vira parte de comando remoto ou de build é derivado pelo servidor ou validado por regex estrita.
 - Código que fala com GitHub, SSH ou Docker fica em módulos próprios (adapters), nunca dentro de controllers nem de services de negócio.
 - Backend em camadas: routes, controllers, services, repositories.
+- Toda rota valida entrada com um schema Zod (arquivo *.schema.ts do módulo) e usa o tipo inferido dele. Não crie classes DTO.
+- Toda resposta é montada por uma função de mapeamento explícita (arquivo *.mapper.ts do módulo), campo a campo. Nunca devolva um objeto do Prisma diretamente. Campos internos (passwordHash, valueEncrypted, iv, authTag) nunca saem da API.
+- Não crie pacote de tipos compartilhado entre api e web no MVP.
 
 ## Regras de teste
 - Teste de integração chama a rota de verdade com banco de teste separado. Mocke apenas o que é externo e remoto (API do GitHub, GHCR). Banco, regras de negócio e a VPS simulada rodam de verdade.
