@@ -1,0 +1,80 @@
+import { DomainError } from "../../errors/domain.error.js";
+import type { GithubService } from "../github/github.service.js";
+import type { CreateProjectDto, UpdateProjectDto } from "./dto/project.dto.js";
+import type { ProjectType } from "./project-types.js";
+import type { ProjectsRepository } from "./projects.repository.js";
+
+type Settings = {
+  tipo: ProjectType;
+  pastaDeSaida?: string | null;
+  comandoDeInicio?: string | null;
+};
+
+function projectSettings(input: Settings, previous?: Settings) {
+  if (input.tipo === "STATIC") {
+    if (input.comandoDeInicio != null) {
+      throw new DomainError("INVALID_INPUT", "Comando de início não se aplica a projetos estáticos.");
+    }
+    const pastaDeSaida = input.pastaDeSaida === undefined ? previous?.pastaDeSaida : input.pastaDeSaida;
+    return { pastaDeSaida: pastaDeSaida ?? "dist", comandoDeInicio: null };
+  }
+
+  if (input.pastaDeSaida != null) {
+    throw new DomainError("INVALID_INPUT", "Pasta de saída só é aceita para projetos estáticos.");
+  }
+  const comandoDeInicio = input.comandoDeInicio === undefined ? previous?.comandoDeInicio : input.comandoDeInicio;
+  return { pastaDeSaida: null, comandoDeInicio: comandoDeInicio ?? null };
+}
+
+export class ProjectsService {
+  constructor(
+    private readonly repository: ProjectsRepository,
+    private readonly github: GithubService,
+  ) {}
+
+  list(userId: string) {
+    return this.repository.list(userId);
+  }
+
+  async find(userId: string, id: string) {
+    const project = await this.repository.find(userId, id);
+    if (!project) throw new DomainError("NOT_FOUND", "Projeto não encontrado.");
+    return project;
+  }
+
+  async create(userId: string, input: CreateProjectDto) {
+    const settings = projectSettings(input);
+    await this.verifyBranch(userId, input.repositorio, input.branch);
+    const project = await this.repository.create(userId, { ...input, ...settings, pastaRaiz: input.pastaRaiz ?? null });
+    if (!project) throw new DomainError("PROJECT_PORTS_EXHAUSTED", "Todas as portas externas estão ocupadas.");
+    return project;
+  }
+
+  async update(userId: string, id: string, input: UpdateProjectDto) {
+    const current = await this.find(userId, id);
+    const { repositorio = current.repositorio, branch = current.branch, tipo = current.tipo } = input;
+    const settings = projectSettings({ ...input, tipo }, current);
+    if (repositorio !== current.repositorio || branch !== current.branch) {
+      await this.verifyBranch(userId, repositorio, branch);
+    }
+
+    const project = await this.repository.update(userId, current, { ...input, ...settings, repositorio, branch, tipo });
+    if (!project) {
+      await this.find(userId, id);
+      throw new DomainError("PROJECT_CHANGED", "O projeto mudou durante a edição. Recarregue e tente novamente.");
+    }
+    return project;
+  }
+
+  async delete(userId: string, id: string) {
+    if (!(await this.repository.delete(userId, id))) throw new DomainError("NOT_FOUND", "Projeto não encontrado.");
+  }
+
+  private async verifyBranch(userId: string, repositorio: string, branch: string) {
+    const [owner, repo] = repositorio.split("/");
+    const branches = await this.github.branches(userId, { owner, repo });
+    if (!branches.some(({ name }) => name === branch)) {
+      throw new DomainError("INVALID_INPUT", "A branch não está disponível no repositório selecionado.");
+    }
+  }
+}

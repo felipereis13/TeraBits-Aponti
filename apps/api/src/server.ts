@@ -6,7 +6,7 @@ try {
   const config = applicationConfig();
   const db = createDatabase(config.databaseUrl);
   const github = config.github ? new GithubClient(config.github) : undefined;
-  const app = await createApp(db, config.secret, github);
+  const app = await createApp(db, config.secret, github, config.envVarMasterKey);
   const server = app.listen(config.port, "127.0.0.1", () => {
     console.info(`API Terabits em http://127.0.0.1:${config.port}`);
   });

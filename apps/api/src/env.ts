@@ -5,6 +5,7 @@ import { loadEnvFile } from "node:process";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { GithubConfig } from "./adapters/github-client.js";
+import { parseEnvVarMasterKey } from "./modules/env-vars/env-var-crypto.js";
 
 const envPath = fileURLToPath(new URL("../../../.env", import.meta.url));
 const apiRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -58,5 +59,12 @@ export function applicationConfig() {
   const secret = new TextEncoder().encode(process.env.JWT_SECRET);
   if (secret.length < 32) throw new Error("JWT_SECRET precisa ter pelo menos 32 bytes.");
 
-  return { databaseUrl: url, secret, port: portSchema.parse(process.env.API_PORT || "3000"), github: githubConfig() };
+  const masterKey = process.env.ENV_VAR_MASTER_KEY;
+  return {
+    databaseUrl: url,
+    secret,
+    port: portSchema.parse(process.env.API_PORT || "3000"),
+    github: githubConfig(),
+    envVarMasterKey: masterKey === undefined || masterKey === "" ? undefined : parseEnvVarMasterKey(masterKey),
+  };
 }
