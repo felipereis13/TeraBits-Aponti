@@ -9,7 +9,7 @@ import { parseEnvVarMasterKey } from "./modules/env-vars/env-var-crypto.js";
 
 const envPath = fileURLToPath(new URL("../../../.env", import.meta.url));
 const apiRoot = fileURLToPath(new URL("../", import.meta.url));
-if (existsSync(envPath)) loadEnvFile(envPath);
+if (!process.env.TERABITS_TEST_DATABASE_URL && existsSync(envPath)) loadEnvFile(envPath);
 
 const portSchema = z.coerce.number().int().min(1).max(65535);
 const githubEnvSchema = z.object({

@@ -45,9 +45,14 @@ export class ProjectsService {
   async create(userId: string, input: CreateProjectDto) {
     const settings = projectSettings(input);
     await this.verifyBranch(userId, input.repositorio, input.branch);
-    const project = await this.repository.create(userId, { ...input, ...settings, pastaRaiz: input.pastaRaiz ?? null });
-    if (!project) throw new DomainError("PROJECT_PORTS_EXHAUSTED", "Todas as portas externas estão ocupadas.");
-    return project;
+    const result = await this.repository.create(userId, { ...input, ...settings, pastaRaiz: input.pastaRaiz ?? null });
+    if (result.status === "ports_exhausted") {
+      throw new DomainError("PROJECT_PORTS_EXHAUSTED", "Todas as portas externas estão ocupadas.");
+    }
+    if (result.status === "user_limit") {
+      throw new DomainError("PROJECT_LIMIT_REACHED", "Cada usuário pode cadastrar até 10 projetos.");
+    }
+    return result.project;
   }
 
   async update(userId: string, id: string, input: UpdateProjectDto) {

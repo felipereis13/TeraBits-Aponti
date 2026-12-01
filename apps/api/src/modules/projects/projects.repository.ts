@@ -15,6 +15,7 @@ const projectSelect = {
 
 type ProjectRecord = Prisma.ProjectGetPayload<{ select: typeof projectSelect }>;
 type ProjectSettings = Omit<ProjectRecord, "id" | "portaExterna">;
+const maxProjectsPerUser = 10;
 
 export class ProjectsRepository {
   constructor(private readonly db: PrismaClient) {}
@@ -38,11 +39,14 @@ export class ProjectsRepository {
         ORDER BY port
         LIMIT 1
       `;
-      if (!available) return null;
-      return transaction.project.create({
+      if (!available) return { status: "ports_exhausted" } as const;
+      const projectCount = await transaction.project.count({ where: { userId } });
+      if (projectCount >= maxProjectsPerUser) return { status: "user_limit" } as const;
+      const project = await transaction.project.create({
         data: { userId, ...settings, portaExterna: available.port },
         select: projectSelect,
       });
+      return { status: "created", project } as const;
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 

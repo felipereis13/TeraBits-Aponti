@@ -1,14 +1,14 @@
-import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { generateKeyPairSync } from "node:crypto";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { GithubClient } from "../src/adapters/github-client.js";
 import { createApp } from "../src/app.js";
 import { createDatabase } from "../src/database.js";
-import { EnvVarCrypto } from "../src/modules/env-vars/env-var-crypto.js";
+import { EnvVarCrypto, parseEnvVarMasterKey } from "../src/modules/env-vars/env-var-crypto.js";
 import { projectTypes, TIPOS_TESTADOS } from "../src/modules/projects/project-types.js";
 
 const secret = new TextEncoder().encode(process.env.JWT_SECRET);
-const key = randomBytes(32);
+const key = parseEnvVarMasterKey(process.env.ENV_VAR_MASTER_KEY ?? "");
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const github = new GithubClient({
   appId: "321",
@@ -126,6 +126,20 @@ describe("Projetos", () => {
     });
     const refused = await create(token).expect(409);
     expect(refused.body.error.code).toBe("PROJECT_PORTS_EXHAUSTED");
+  });
+
+  it("limita a 10 projetos sob criação simultânea e permite que outro usuário crie", async () => {
+    const alice = await login();
+    const bob = await login("bob");
+    for (let index = 0; index < 9; index++) await create(alice.token).expect(201);
+
+    const results = await Promise.all([create(alice.token), create(alice.token)]);
+    expect(results.map(({ status }) => status).sort()).toEqual([201, 409]);
+    expect(results.find(({ status }) => status === 409)?.body.error.code).toBe("PROJECT_LIMIT_REACHED");
+    expect(await db.project.count({ where: { userId: alice.userId } })).toBe(10);
+
+    await create(bob.token, { repositorio: "bob/app" }).expect(201);
+    expect(await db.project.count({ where: { userId: bob.userId } })).toBe(1);
   });
 
   it("recusa tipo, porta, repositório ou branch inválidos e valida mudanças de repositório e branch", async () => {
