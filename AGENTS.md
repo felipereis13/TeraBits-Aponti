@@ -41,6 +41,8 @@ Plataforma self-service de deploy (estilo Vercel/Render) para PME.
 
 ## Regras de trabalho
 - Um branch por prompt. Nada direto na main.
+- Crie branches de trabalho a partir de `develop` e abra os PRs dessas branches para `develop`.
+- Em cada release, abra um PR de `develop` para `main`.
 - Mostre o plano antes de alterar qualquer arquivo e espere meu OK.
 - Passos pequenos, um commit por passo.
 - Toda migration nova eu reviso antes de rodar.
