@@ -125,4 +125,22 @@ describe("API base", () => {
     expect(response.body.error.code).toBe("INVALID_INPUT");
     expect(response.text.includes(password)).toBe(false);
   });
+
+  it("quando o cadastro é válido, então /auth/register retorna 201 com exatamente id, email e createdAt", async () => {
+    const response = await register().expect(201);
+    expect(Object.keys(response.body).sort()).toEqual(["createdAt", "email", "id"]);
+  });
+
+  it("quando as credenciais são válidas, então /auth/login retorna 200 com exatamente token", async () => {
+    await register().expect(201);
+    const response = await request(app).post("/auth/login").send({ email, password }).expect(200);
+    expect(Object.keys(response.body)).toEqual(["token"]);
+  });
+
+  it("quando o JWT é válido, então /me retorna 200 com exatamente id, email e createdAt", async () => {
+    await register().expect(201);
+    const login = await request(app).post("/auth/login").send({ email, password }).expect(200);
+    const response = await request(app).get("/me").set("Authorization", `Bearer ${login.body.token}`).expect(200);
+    expect(Object.keys(response.body).sort()).toEqual(["createdAt", "email", "id"]);
+  });
 });

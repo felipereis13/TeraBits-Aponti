@@ -1,9 +1,9 @@
 import { argon2id, hash, verify } from "argon2";
 import { jwtVerify, SignJWT } from "jose";
 import { z } from "zod";
-import { ApiError } from "../errors.js";
-import type { LoginRateLimitRepository } from "../repositories/login-rate-limit.js";
-import type { UserRepository } from "../repositories/users.js";
+import { DomainError } from "../../errors/domain.error.js";
+import type { LoginRateLimitRepository } from "./login-rate-limit.repository.js";
+import type { UserRepository } from "./user.repository.js";
 
 const issuer = "terabits-api";
 const userId = z.uuid();
@@ -19,18 +19,18 @@ export class AuthService {
   async register(email: string, password: string) {
     const passwordHash = await hash(password, { type: argon2id });
     const user = await this.users.create(email, passwordHash);
-    if (!user) throw new ApiError(409, "EMAIL_ALREADY_REGISTERED", "E-mail já cadastrado.");
+    if (!user) throw new DomainError("EMAIL_ALREADY_REGISTERED", "E-mail já cadastrado.");
     return user;
   }
 
   async login(email: string, password: string, ip: string) {
     if (!(await this.loginRateLimit.consume(ip))) {
-      throw new ApiError(429, "LOGIN_RATE_LIMITED", "Muitas tentativas de login. Tente novamente em instantes.");
+      throw new DomainError("LOGIN_RATE_LIMITED", "Muitas tentativas de login. Tente novamente em instantes.");
     }
 
     const user = await this.users.findCredentials(email);
     const matches = await verify(user?.passwordHash ?? this.dummyHash, password);
-    if (!user || !matches) throw new ApiError(401, "INVALID_CREDENTIALS", "Credenciais inválidas.");
+    if (!user || !matches) throw new DomainError("INVALID_CREDENTIALS", "Credenciais inválidas.");
 
     return new SignJWT({})
       .setProtectedHeader({ alg: "HS256" })
@@ -50,13 +50,13 @@ export class AuthService {
       });
       return userId.parse(payload.sub);
     } catch {
-      throw new ApiError(401, "UNAUTHORIZED", "Autenticação necessária.");
+      throw new DomainError("UNAUTHORIZED", "Autenticação necessária.");
     }
   }
 
   async profile(id: string) {
     const user = await this.users.findPublicProfile(id);
-    if (!user) throw new ApiError(401, "UNAUTHORIZED", "Autenticação necessária.");
+    if (!user) throw new DomainError("UNAUTHORIZED", "Autenticação necessária.");
     return user;
   }
 }

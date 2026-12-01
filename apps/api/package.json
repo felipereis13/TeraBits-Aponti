@@ -9,7 +9,7 @@
     "build": "prisma generate && tsc -p tsconfig.json",
     "start": "node dist/server.js",
     "db:migrate": "prisma migrate deploy",
-    "lint": "node ../web/node_modules/eslint/bin/eslint.js --config ../web/eslint.config.js --ignore-pattern src/generated/ \"src/**/*.ts\" \"test/**/*.ts\" prisma.config.ts",
+    "lint": "node ../web/node_modules/eslint/bin/eslint.js --config eslint.config.js --ignore-pattern src/generated/ \"src/**/*.ts\" \"test/**/*.ts\" prisma.config.ts",
     "test": "node scripts/test.mjs"
   },
   "dependencies": {
