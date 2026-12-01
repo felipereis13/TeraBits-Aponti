@@ -14,6 +14,23 @@ model User {
   email        String   @unique
   passwordHash String
   createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  githubConnection GithubConnection?
+  githubState      GithubState?
+}
+
+model GithubConnection {
+  userId         String @id @db.Uuid
+  installationId BigInt
+  accountLogin   String
+  user           User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model GithubState {
+  userId       String   @id @db.Uuid
+  stateHash    String
+  codeVerifier String
+  expiresAt    DateTime @db.Timestamptz(3)
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model LoginRateLimit {
