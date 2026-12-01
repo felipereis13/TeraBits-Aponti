@@ -73,7 +73,7 @@ try {
   };
   runNode("node_modules/prisma/build/index.js", ["generate"], env);
   runNode("node_modules/prisma/build/index.js", ["migrate", "deploy"], env);
-  runNode("node_modules/vitest/vitest.mjs", ["run"], env);
+  runNode("node_modules/vitest/vitest.mjs", ["run", "--no-file-parallelism"], env);
 } catch (error) {
   if (error instanceof Error && !("status" in error)) {
     console.error(error.message);
