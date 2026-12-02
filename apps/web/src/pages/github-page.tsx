@@ -18,6 +18,7 @@ export function GithubPage() {
   const [actionError, setActionError] = useState("");
   const [showAuthorize, setShowAuthorize] = useState(false);
   const [selectionVersion, setSelectionVersion] = useState(0);
+  const [selection, setSelection] = useState({ repositorio: "", branch: "" });
   const pending = useRef<{ popup: Window; state: string } | null>(null);
 
   useEffect(() => {
@@ -54,6 +55,7 @@ export function GithubPage() {
       void api.githubCallback(sessionToken, payload).then((value) => {
         setConnection(value);
         setSelectionVersion((version) => version + 1);
+        setSelection({ repositorio: "", branch: "" });
         setShowAuthorize(false);
       }, (error: unknown) => setActionError(errorMessage(error))).finally(() => setStep(null));
     }
@@ -138,7 +140,7 @@ export function GithubPage() {
           {step === "authorize" && <p role="status">Conclua a autorização na janela do GitHub.</p>}
           {step === "connecting" && <p role="status">Vinculando a conta…</p>}
           {actionError && <p role="alert">{actionError}</p>}
-          {connection.conectado && <GithubRepositorySelector key={selectionVersion} token={token} />}
+          {connection.conectado && <GithubRepositorySelector key={selectionVersion} token={token} selection={selection} onChange={setSelection} />}
         </>
       )}
     </section>
