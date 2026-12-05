@@ -1,0 +1,30 @@
+rules:
+  - id: terabits-no-eval-or-function-constructor
+    patterns:
+      - pattern-either:
+          - pattern: eval(...)
+          - pattern: new Function(...)
+    message: "Uso proibido de eval() ou new Function() por risco de execucao arbitraria de codigo."
+    languages: [typescript, javascript]
+    severity: ERROR
+
+  - id: terabits-no-dangerously-set-inner-html
+    pattern: dangerouslySetInnerHTML
+    message: "Evite dangerouslySetInnerHTML no frontend para prevenir XSS."
+    languages: [typescript, javascript]
+    severity: ERROR
+
+  - id: terabits-no-hardcoded-private-key
+    pattern-regex: "-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----"
+    message: "Chave privada detectada no codigo-fonte. Use variaveis de ambiente ou arquivos ignorados no .gitignore."
+    languages: [generic]
+    severity: ERROR
+
+  - id: terabits-no-shell-exec-string
+    patterns:
+      - pattern-either:
+          - pattern: exec($CMD, ...)
+          - pattern: execSync($CMD, ...)
+    message: "Prefira execFile/execFileSync com array de argumentos validados em vez de shell string para evitar Command Injection."
+    languages: [typescript, javascript]
+    severity: ERROR
