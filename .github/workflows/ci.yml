@@ -42,6 +42,7 @@ jobs:
         run: |
           npm --prefix=apps/api run build
           npm --prefix=apps/api run lint
+          node scripts/dast-check.mjs
 
   tests:
     name: Testes da API
@@ -85,7 +86,7 @@ jobs:
       - name: Semgrep
         run: >-
           pipx run --spec semgrep==1.187.0 semgrep scan --config p/default
-          --metrics=off --error --exclude generated apps/api/src apps/web/src
+          --metrics=off --error --exclude generated --config .github/semgrep/terabits-security.yml apps/api/src apps/web/src
       - name: Trivy (dependencias)
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
