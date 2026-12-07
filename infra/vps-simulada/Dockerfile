@@ -1,4 +1,4 @@
-FROM docker:29.8.0-dind
+FROM docker:29.10.1-dind
 
 RUN apk add --no-cache --upgrade openssh-client-common openssh-server openssh-keygen \
     && (getent group docker >/dev/null || addgroup -S docker) \
