@@ -70,10 +70,11 @@ try {
     DATABASE_URL: url,
     TERABITS_TEST_DATABASE_URL: url,
     JWT_SECRET: randomBytes(32).toString("hex"),
+    ENV_VAR_MASTER_KEY: randomBytes(32).toString("base64"),
   };
   runNode("node_modules/prisma/build/index.js", ["generate"], env);
   runNode("node_modules/prisma/build/index.js", ["migrate", "deploy"], env);
-  runNode("node_modules/vitest/vitest.mjs", ["run"], env);
+  runNode("node_modules/vitest/vitest.mjs", ["run", "--no-file-parallelism"], env);
 } catch (error) {
   if (error instanceof Error && !("status" in error)) {
     console.error(error.message);

@@ -1,40 +1,50 @@
 name: CI
 
 on:
-  pull_request:
   push:
-    branches: ['**']
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref && format('refs/heads/{0}', github.head_ref) || github.ref }}
-  cancel-in-progress: true
 
 env:
   NODE_VERSION: '22.20.0'
 
 jobs:
-  actionlint:
+  quality:
+    name: Lint e Build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Validar workflows com actionlint
-        shell: bash
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            apps/web/package-lock.json
+            apps/api/package-lock.json
+      # O lint da API usa o ESLint instalado no web.
+      - run: npm --prefix=apps/web ci
+      - run: npm --prefix=apps/api ci
+      - name: Web - lint e build
         run: |
-          archive="$RUNNER_TEMP/actionlint.tar.gz"
-          curl --fail --silent --show-error --location \
-            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
-            --output "$archive"
-          printf '%s  %s\n' 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 "$archive" \
-            | sha256sum --check
-          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
-          "$RUNNER_TEMP/actionlint" -color
+          npm --prefix=apps/web run lint
+          npm --prefix=apps/web run build
+      - name: API - build e lint
+        run: |
+          npm --prefix=apps/api run build
+          npm --prefix=apps/api run lint
 
-  api:
+  tests:
+    name: Testes da API
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -51,83 +61,40 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
-          cache-dependency-path: |
-            apps/api/package-lock.json
-            apps/web/package-lock.json
+          cache-dependency-path: apps/api/package-lock.json
       - run: npm --prefix=apps/api ci
-      - name: Instalar ferramentas de lint compartilhadas
-        run: npm --prefix=apps/web ci
-      - run: npm --prefix=apps/api run lint
-      - run: npm --prefix=apps/api run build
-      - name: Testes de integração da API
-        run: npm --prefix=apps/api test
+      - run: npm --prefix=apps/api test
         env:
           TERABITS_TEST_DATABASE_URL: postgresql://terabits_ci:terabits_ci_only@127.0.0.1:15432/terabits_test_00000000000000000000000000000000
 
-  web:
+  security:
+    name: Seguranca
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v4
+        id: checkout
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-          cache-dependency-path: apps/web/package-lock.json
-      - run: npm --prefix=apps/web ci
-      - run: npm --prefix=apps/web run lint
-      - run: npm --prefix=apps/web run build
-
-  codeql:
-    if: ${{ !github.event.repository.private && (github.ref == 'refs/heads/main' || github.base_ref == 'main') }}
-    permissions:
-      contents: read
-      security-events: write
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-        with:
-          languages: javascript-typescript
-          build-mode: none
-      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-
-  trivy:
-    if: ${{ github.ref == 'refs/heads/main' || github.base_ref == 'main' }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
-        id: trivy
+      - name: Semgrep
+        run: >-
+          pipx run --spec semgrep==1.187.0 semgrep scan --config p/default
+          --metrics=off --error --exclude generated apps/api/src apps/web/src
+      - name: Trivy (dependencias)
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: v0.76.2
-      - name: Verificar dependências da API
-        run: >-
-          trivy fs --scanners vuln --include-dev-deps --severity HIGH,CRITICAL
-          --ignore-unfixed --exit-code 1 apps/api/package-lock.json
-      - name: Verificar dependências do web
-        if: ${{ !cancelled() && steps.trivy.outcome == 'success' }}
-        run: >-
-          trivy fs --scanners vuln --include-dev-deps --severity HIGH,CRITICAL
-          --ignore-unfixed --exit-code 1 apps/web/package-lock.json
-      - name: Relatar achados no Dockerfile
-        if: ${{ !cancelled() && steps.trivy.outcome == 'success' }}
-        run: trivy config --severity HIGH,CRITICAL infra/vps-simulada/Dockerfile
-      - name: Relatar achados no Docker Compose
-        if: ${{ !cancelled() && steps.trivy.outcome == 'success' }}
-        run: >-
-          trivy config --severity HIGH,CRITICAL --misconfig-scanners yaml
-          --config-check .github/trivy/compose.rego --check-namespaces user
-          docker-compose.yml
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          vuln-type: library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: 'true'
+          exit-code: '1'

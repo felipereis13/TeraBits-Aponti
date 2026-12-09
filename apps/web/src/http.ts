@@ -9,6 +9,54 @@ export interface Profile {
   createdAt: string;
 }
 
+export interface GithubConnection {
+  accountLogin: string | null;
+  conectado: boolean;
+}
+
+export interface GithubRepository {
+  fullName: string;
+  private: boolean;
+  defaultBranch: string;
+}
+
+export interface GithubBranch {
+  name: string;
+}
+
+export interface GithubCallback {
+  code: string;
+  state: string;
+  installation_id?: string;
+}
+
+export interface ProjectInput {
+  nome: string;
+  repositorio: string;
+  branch: string;
+  tipo: string;
+  portaInterna: number;
+  pastaDeSaida: string | null;
+  comandoDeInicio: string | null;
+  pastaRaiz: string | null;
+}
+
+export interface Project extends ProjectInput {
+  id: string;
+  portaExterna: number;
+}
+
+export interface ProjectType {
+  tipo: string;
+  testado: boolean;
+}
+
+export interface EnvVar {
+  id: string;
+  key: string;
+  value: "••••••";
+}
+
 interface ApiErrorBody {
   error?: { message?: unknown };
 }
@@ -24,14 +72,14 @@ export class HttpError extends Error {
 
 async function request<T>(
   path: string,
-  options: { body?: Credentials; token?: string; signal?: AbortSignal } = {},
+  options: { body?: object; method?: "POST" | "PATCH" | "PUT" | "DELETE"; token?: string; signal?: AbortSignal } = {},
 ): Promise<T> {
   const headers = new Headers({ Accept: "application/json" });
   if (options.body) headers.set("Content-Type", "application/json");
   if (options.token) headers.set("Authorization", `Bearer ${options.token}`);
 
   const response = await fetch(`/api${path}`, {
-    method: options.body ? "POST" : "GET",
+    method: options.method ?? (options.body ? "POST" : "GET"),
     headers,
     body: options.body ? JSON.stringify(options.body) : undefined,
     signal: options.signal,
@@ -47,11 +95,38 @@ async function request<T>(
     );
   }
 
-  return response.json() as Promise<T>;
+  return response.status === 204 ? undefined as T : response.json() as Promise<T>;
 }
 
 export const api = {
   register: (body: Credentials, signal: AbortSignal) => request<Profile>("/auth/register", { body, signal }),
   login: (body: Credentials, signal: AbortSignal) => request<{ token: string }>("/auth/login", { body, signal }),
   me: (token: string, signal: AbortSignal) => request<Profile>("/me", { token, signal }),
+  githubInstall: (token: string) => request<{ url: string }>("/github/install", { token, method: "POST" }),
+  githubAuthorize: (token: string) => request<{ url: string }>("/github/authorize", { token, method: "POST" }),
+  githubCallback: (token: string, body: GithubCallback) =>
+    request<GithubConnection>("/github/callback", { token, body }),
+  githubConnection: (token: string, signal: AbortSignal) =>
+    request<GithubConnection>("/github/connection", { token, signal }),
+  githubRepositories: (token: string, signal: AbortSignal) =>
+    request<GithubRepository[]>("/github/repositories", { token, signal }),
+  githubBranches: (token: string, fullName: string, signal: AbortSignal) => {
+    const path = fullName.split("/").map(encodeURIComponent).join("/");
+    return request<GithubBranch[]>(`/github/repositories/${path}/branches`, { token, signal });
+  },
+  projectTypes: (signal: AbortSignal) => request<ProjectType[]>("/project-types", { signal }),
+  projects: (token: string, signal: AbortSignal) => request<Project[]>("/projects", { token, signal }),
+  project: (token: string, projectId: string, signal: AbortSignal) =>
+    request<Project>(`/projects/${encodeURIComponent(projectId)}`, { token, signal }),
+  createProject: (token: string, body: ProjectInput) => request<Project>("/projects", { token, body }),
+  updateProject: (token: string, projectId: string, body: Partial<ProjectInput>) =>
+    request<Project>(`/projects/${encodeURIComponent(projectId)}`, { token, body, method: "PATCH" }),
+  deleteProject: (token: string, projectId: string) =>
+    request<void>(`/projects/${encodeURIComponent(projectId)}`, { token, method: "DELETE" }),
+  envVars: (token: string, projectId: string, signal: AbortSignal) =>
+    request<EnvVar[]>(`/projects/${encodeURIComponent(projectId)}/env-vars`, { token, signal }),
+  upsertEnvVar: (token: string, projectId: string, body: { key: string; value: string }) =>
+    request<EnvVar>(`/projects/${encodeURIComponent(projectId)}/env-vars`, { token, body, method: "PUT" }),
+  deleteEnvVar: (token: string, projectId: string, id: string) =>
+    request<void>(`/projects/${encodeURIComponent(projectId)}/env-vars/${encodeURIComponent(id)}`, { token, method: "DELETE" }),
 };
