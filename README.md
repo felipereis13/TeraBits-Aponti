@@ -43,6 +43,8 @@ npm --prefix=apps/api run db:migrate
 npm --prefix=apps/api run dev
 ```
 
+Após atualizar o branch ou mesclar migrations, rode `npm --prefix=apps/api run db:migrate` na raiz para aplicá-las ao banco local de desenvolvimento.
+
 Em outro terminal, execute `npm --prefix=apps/web run dev` e abra [http://127.0.0.1:5173](http://127.0.0.1:5173).
 
 Para usar a VPS simulada, gere o par de chaves abaixo se ele ainda não existir, confirme `VPS_SSH_PUBLIC_KEY_PATH` no `.env` e suba os serviços.
