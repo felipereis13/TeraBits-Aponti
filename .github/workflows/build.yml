@@ -116,7 +116,7 @@ jobs:
       - name: Instalar pack
         uses: buildpacks/github-actions/setup-pack@0f33674a6e9aaddbdce74e58983bc1812871453e # v6.2.4
         with:
-          pack-version: v0.40.11
+          pack-version: '0.40.11'
 
       - name: Baixar e medir o builder
         run: |
