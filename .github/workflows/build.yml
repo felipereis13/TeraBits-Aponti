@@ -54,6 +54,7 @@ jobs:
       contents: read
       packages: write
     env:
+      GHCR_NAMESPACE: ${{ vars.GHCR_NAMESPACE }}
       TERABITS_BUILDER_DIGEST_REF: docker.io/paketobuildpacks/builder-jammy-full@sha256:f8912823d924fc5d99c80d2d13226a31adb461651b65cd3b9fbce13648a09b0e
       TERABITS_BUILDER_TAG_REF: docker.io/paketobuildpacks/builder-jammy-full:0.3.723@sha256:f8912823d924fc5d99c80d2d13226a31adb461651b65cd3b9fbce13648a09b0e
       INPUT_OWNER: ${{ inputs.owner }}

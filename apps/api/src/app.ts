@@ -9,6 +9,9 @@ import { createAuthRoutes } from "./modules/auth/auth.routes.js";
 import { AuthService } from "./modules/auth/auth.service.js";
 import { LoginRateLimitRepository } from "./modules/auth/login-rate-limit.repository.js";
 import { UserRepository } from "./modules/auth/user.repository.js";
+import { DeploymentsRepository } from "./modules/deployments/deployments.repository.js";
+import { createDeploymentRoutes } from "./modules/deployments/deployments.routes.js";
+import { DeploymentsService } from "./modules/deployments/deployments.service.js";
 import { EnvVarCrypto } from "./modules/env-vars/env-var-crypto.js";
 import { EnvVarsRepository } from "./modules/env-vars/env-vars.repository.js";
 import { createEnvVarRoutes } from "./modules/env-vars/env-vars.routes.js";
@@ -40,6 +43,7 @@ export async function createApp(db: PrismaClient, secret: Uint8Array, githubClie
   app.use(createAuthRoutes(auth));
   app.use(createGithubRoutes(auth, github));
   app.use(createProjectRoutes(auth, projects));
+  app.use(createDeploymentRoutes(auth, new DeploymentsService(new DeploymentsRepository(db))));
   app.use(createEnvVarRoutes(auth, envVars));
   app.use((_req, _res, next) => next(new DomainError("NOT_FOUND", "Rota não encontrada.")));
   app.use(errorHandler);
