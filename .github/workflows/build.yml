@@ -1,0 +1,170 @@
+name: Build de projeto
+run-name: Build ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      owner:
+        description: Proprietário do repositório
+        type: string
+        required: true
+      repo:
+        description: Nome do repositório
+        type: string
+        required: true
+      ref:
+        description: Branch, tag ou SHA completo do projeto
+        type: string
+        required: true
+      tipo:
+        description: Tipo de projeto
+        type: choice
+        required: true
+        options: [AUTO, NODE, STATIC, JAVA, PYTHON, GO, PHP, RUBY, DOTNET]
+      installationId:
+        description: ID da instalação do GitHub App
+        type: string
+        required: true
+      imagem:
+        description: Nome da imagem no namespace GHCR do Terabits
+        type: string
+        required: true
+      tag:
+        description: Tag única do deployment
+        type: string
+        required: true
+      pastaDeSaida:
+        description: Pasta de saída para STATIC
+        type: string
+      comandoDeInicio:
+        description: Comando de início opcional
+        type: string
+      pastaRaiz:
+        description: Raiz do projeto dentro do repositório
+        type: string
+
+permissions: {}
+
+jobs:
+  build:
+    name: Build e publicação
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TERABITS_BUILDER_DIGEST_REF: docker.io/paketobuildpacks/builder-jammy-full@sha256:f8912823d924fc5d99c80d2d13226a31adb461651b65cd3b9fbce13648a09b0e
+      TERABITS_BUILDER_TAG_REF: docker.io/paketobuildpacks/builder-jammy-full:0.3.723@sha256:f8912823d924fc5d99c80d2d13226a31adb461651b65cd3b9fbce13648a09b0e
+      INPUT_OWNER: ${{ inputs.owner }}
+      INPUT_REPO: ${{ inputs.repo }}
+      INPUT_REF: ${{ inputs.ref }}
+      INPUT_TIPO: ${{ inputs.tipo }}
+      INPUT_INSTALLATION_ID: ${{ inputs.installationId }}
+      INPUT_IMAGEM: ${{ inputs.imagem }}
+      INPUT_TAG: ${{ inputs.tag }}
+      INPUT_PASTA_DE_SAIDA: ${{ inputs.pastaDeSaida }}
+      INPUT_COMANDO_DE_INICIO: ${{ inputs.comandoDeInicio }}
+      INPUT_PASTA_RAIZ: ${{ inputs.pastaRaiz }}
+    steps:
+      - name: Espaço inicial no runner
+        run: df -h
+
+      - name: Checkout do Terabits
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+
+      - name: Iniciar amostragem de disco
+        run: node infra/builder/scripts/disk.mjs start
+
+      - name: Validar inputs
+        id: input
+        run: node infra/builder/scripts/build.mjs validate
+
+      - name: Emitir token restrito ao repositório alvo
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.TERABITS_APP_ID }}
+          private-key: ${{ secrets.TERABITS_APP_PRIVATE_KEY }}
+          owner: ${{ steps.input.outputs.owner }}
+          repositories: ${{ steps.input.outputs.repo }}
+          permission-contents: read
+
+      - name: Conferir instalação do GitHub App
+        env:
+          EXPECTED_INSTALLATION: ${{ steps.input.outputs.installationId }}
+          ACTUAL_INSTALLATION: ${{ steps.app-token.outputs.installation-id }}
+        run: |
+          if [[ "$ACTUAL_INSTALLATION" != "$EXPECTED_INSTALLATION" ]]; then
+            echo "::error::A instalação do GitHub App diverge da solicitada."
+            exit 1
+          fi
+
+      - name: Clonar o repositório alvo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.input.outputs.owner }}/${{ steps.input.outputs.repo }}
+          ref: ${{ steps.input.outputs.ref }}
+          token: ${{ steps.app-token.outputs.token }}
+          path: .terabits-target
+          persist-credentials: false
+
+      - name: Instalar pack
+        uses: buildpacks/github-actions/setup-pack@0f33674a6e9aaddbdce74e58983bc1812871453e # v6.2.4
+        with:
+          pack-version: v0.40.11
+
+      - name: Baixar e medir o builder
+        run: |
+          pack version
+          started=$(date +%s%3N)
+          status=0
+          docker pull --platform linux/amd64 "$TERABITS_BUILDER_TAG_REF" || status=$?
+          elapsed=$(( $(date +%s%3N) - started ))
+          printf 'Pull do builder (%s) em %d ms. Código de saída %d.\n' "$INPUT_TIPO" "$elapsed" "$status" |
+            tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Executar pack build
+        id: pack
+        run: node infra/builder/scripts/build.mjs
+
+      - name: Aplicar labels OCI
+        env:
+          LOCAL_IMAGE: ${{ steps.pack.outputs.local-image }}
+          IMAGE: ${{ steps.input.outputs.image }}
+          TARGET_REVISION: ${{ steps.pack.outputs.revision }}
+          CREATED_UTC: ${{ steps.pack.outputs.created }}
+          SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          context=$(mktemp -d "$RUNNER_TEMP/terabits-labels.XXXXXX")
+          printf 'FROM %s\n' "$LOCAL_IMAGE" | docker build --pull=false --network=none -f - -t "$IMAGE" \
+            --label "org.opencontainers.image.revision=$TARGET_REVISION" \
+            --label "org.opencontainers.image.created=$CREATED_UTC" \
+            --label "org.opencontainers.image.source=$SOURCE_URL" \
+            --label "io.terabits.github.run-id=$GITHUB_RUN_ID" \
+            --label "io.terabits.github.run-attempt=$GITHUB_RUN_ATTEMPT" \
+            "$context"
+
+      - name: Autenticar e publicar no GHCR
+        env:
+          IMAGE: ${{ steps.input.outputs.image }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/terabits-ghcr.XXXXXX")
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          printf '%s\n' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          unset GITHUB_TOKEN
+          docker push "$IMAGE"
+
+      - name: Espaço final e pico de uso no runner
+        if: ${{ always() }}
+        run: |
+          df -h
+          if [[ -f infra/builder/scripts/disk.mjs ]]; then
+            node infra/builder/scripts/disk.mjs finish
+          fi
