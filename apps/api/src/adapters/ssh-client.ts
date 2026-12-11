@@ -3,6 +3,7 @@ import { posix } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import ssh2, { type Client, type SFTPWrapper } from "ssh2";
 import type { ContainerDeployment, DeploymentVps } from "../modules/deployments/deploy-orchestrator.js";
+import { probeHttp } from "./http-probe.js";
 
 export const CONTAINER_MEMORY_LIMIT = "512m";
 const HEALTH_TIMEOUT_MS = 75_000;
@@ -122,52 +123,14 @@ class RemoteSession {
     if (!saved.running) await this.run(["docker", "start", current]);
   }
 
-  private respondsHttp(port: number) {
-    return new Promise<boolean>((resolve) => {
-      let finished = false;
-      const timer = setTimeout(() => {
-        finished = true;
-        resolve(false);
-      }, 2000);
-      this.client.forwardOut("127.0.0.1", 0, "127.0.0.1", port, (error, stream) => {
-        if (finished) {
-          stream?.destroy();
-          return;
-        }
-        if (error) {
-          clearTimeout(timer);
-          resolve(false);
-          return;
-        }
-        clearTimeout(timer);
-        let header = "";
-        const finish = (accepted: boolean) => {
-          if (finished) return;
-          finished = true;
-          clearTimeout(channelTimeout);
-          stream.destroy();
-          resolve(accepted);
-        };
-        const channelTimeout = setTimeout(() => finish(false), 2000);
-        stream.on("data", (data: Buffer) => {
-          header += data.subarray(0, 1024).toString("latin1");
-          if (header.includes("\n") || header.length >= 1024) {
-            finish(/^HTTP\/\d(?:\.\d)? [234]\d{2}\b/.test(header));
-          }
-        });
-        stream.once("error", () => finish(false));
-        stream.once("close", () => finish(false));
-        // A single request to this port avoids following redirects issued by the application.
-        stream.write(`GET / HTTP/1.0\r\nHost: localhost:${port}\r\nConnection: close\r\n\r\n`);
-      });
-    });
-  }
-
   async waitHealthy(name: string, port: number, deadline: number) {
     const until = Math.min(deadline, Date.now() + HEALTH_TIMEOUT_MS);
     while (Date.now() < until) {
       if (!(await this.inspect(name))?.running) throw new Error("O contêiner parou antes de responder.");
-      if (await this.respondsHttp(port)) return;
+      const remaining = until - Date.now();
+      if (remaining <= 0) break;
+      if (await probeHttp((callback) => this.client.forwardOut("127.0.0.1", 0, "127.0.0.1", port, callback),
+        port, Math.min(2_000, remaining))) return;
       await sleep(500);
     }
     throw new Error("O contêiner não respondeu HTTP dentro do prazo.");
