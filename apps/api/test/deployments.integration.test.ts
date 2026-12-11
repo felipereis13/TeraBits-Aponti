@@ -99,6 +99,10 @@ describe("Deployments", () => {
     await Promise.all([orchestrator.poll(), orchestrator.poll()]);
     expect(github.dispatchBuild).toHaveBeenCalledTimes(1);
     expect(await db.deployment.count({ where: { projectId: target.id } })).toBe(1);
+    await expect(db.deployment.create({
+      data: { projectId: target.id, tipo: "ROLLBACK", imageTag: "rollback-index-test" },
+      select: { id: true },
+    })).rejects.toMatchObject({ code: "P2002" });
   });
 
   it("recupera disparo ambíguo pelo run-name sem reenviar e normaliza a falha de linguagem", async () => {

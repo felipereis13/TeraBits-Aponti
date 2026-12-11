@@ -13,7 +13,7 @@ try {
   const github = new GithubClient(config.github);
   const vps = new SshClient(config.ssh);
   const worker = new DeployOrchestrator(new DeploymentsRepository(db), github, vps, new EnvVarCrypto(config.envVarMasterKey), config.deploy);
-  const app = await createApp(db, config.secret, github, config.envVarMasterKey);
+  const app = await createApp(db, config.secret, github, config.envVarMasterKey, vps);
   const server = app.listen(config.port, "127.0.0.1", () => {
     console.info(`API Terabits em http://127.0.0.1:${config.port}`);
     void worker.start().catch(() => {

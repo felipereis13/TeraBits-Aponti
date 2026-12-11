@@ -74,7 +74,9 @@ try {
   };
   runNode("node_modules/prisma/build/index.js", ["generate"], env);
   runNode("node_modules/prisma/build/index.js", ["migrate", "deploy"], env);
-  runNode("node_modules/vitest/vitest.mjs", ["run", "--no-file-parallelism"], env);
+  const vitestArgs = ["run", "--no-file-parallelism"];
+  if (process.argv.includes("--vps")) vitestArgs.push("--config", "vitest.vps.config.ts");
+  runNode("node_modules/vitest/vitest.mjs", vitestArgs, env);
 } catch (error) {
   if (error instanceof Error && !("status" in error)) {
     console.error(error.message);

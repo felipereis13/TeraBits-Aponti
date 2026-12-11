@@ -4,6 +4,7 @@ import { toErrorResponse } from "./error.mapper.js";
 
 const domainStatus: Record<DomainErrorCode, number> = {
   DATABASE_UNAVAILABLE: 503,
+  DEPLOYMENT_ACTIVE: 409,
   EMAIL_ALREADY_REGISTERED: 409,
   ENV_VAR_ENCRYPTION_UNAVAILABLE: 503,
   GITHUB_AMBIGUOUS_INSTALLATION: 409,
@@ -19,6 +20,7 @@ const domainStatus: Record<DomainErrorCode, number> = {
   PROJECT_CHANGED: 409,
   PROJECT_LIMIT_REACHED: 409,
   PROJECT_PORTS_EXHAUSTED: 409,
+  PROJECT_SSH_CLEANUP_FAILED: 409,
   UNAUTHORIZED: 401,
 };
 

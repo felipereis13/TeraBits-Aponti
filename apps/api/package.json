@@ -10,7 +10,8 @@
     "start": "node dist/server.js",
     "db:migrate": "prisma migrate deploy",
     "lint": "node ../web/node_modules/eslint/bin/eslint.js --config eslint.config.js --ignore-pattern src/generated/ \"src/**/*.ts\" \"test/**/*.ts\" prisma.config.ts",
-    "test": "node scripts/test.mjs"
+    "test": "node scripts/test.mjs",
+    "test:vps": "node scripts/test.mjs --vps"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.0.0",

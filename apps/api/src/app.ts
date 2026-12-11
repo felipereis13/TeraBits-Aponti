@@ -9,6 +9,7 @@ import { createAuthRoutes } from "./modules/auth/auth.routes.js";
 import { AuthService } from "./modules/auth/auth.service.js";
 import { LoginRateLimitRepository } from "./modules/auth/login-rate-limit.repository.js";
 import { UserRepository } from "./modules/auth/user.repository.js";
+import type { DeploymentVps } from "./modules/deployments/deploy-orchestrator.js";
 import { DeploymentsRepository } from "./modules/deployments/deployments.repository.js";
 import { createDeploymentRoutes } from "./modules/deployments/deployments.routes.js";
 import { DeploymentsService } from "./modules/deployments/deployments.service.js";
@@ -26,7 +27,10 @@ import { ProjectsRepository } from "./modules/projects/projects.repository.js";
 import { createProjectRoutes } from "./modules/projects/projects.routes.js";
 import { ProjectsService } from "./modules/projects/projects.service.js";
 
-export async function createApp(db: PrismaClient, secret: Uint8Array, githubClient?: GithubClient, envVarMasterKey?: Uint8Array) {
+export async function createApp(
+  db: PrismaClient, secret: Uint8Array, githubClient?: GithubClient, envVarMasterKey?: Uint8Array,
+  vps?: Pick<DeploymentVps, "remove">,
+) {
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", false);
@@ -36,7 +40,7 @@ export async function createApp(db: PrismaClient, secret: Uint8Array, githubClie
   const auth = new AuthService(new UserRepository(db), new LoginRateLimitRepository(db), secret, dummyHash);
   const health = new HealthService(new HealthRepository(db));
   const github = new GithubService(new GithubRepository(db), githubClient);
-  const projects = new ProjectsService(new ProjectsRepository(db), github);
+  const projects = new ProjectsService(new ProjectsRepository(db), github, vps);
   const envVarCrypto = envVarMasterKey ? new EnvVarCrypto(envVarMasterKey) : undefined;
   const envVars = new EnvVarsService(new EnvVarsRepository(db), envVarCrypto);
   app.use(createHealthRoutes(health));

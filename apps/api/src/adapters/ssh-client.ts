@@ -15,6 +15,11 @@ export type SshConfig = {
   ghcrUsername: string; ghcrReadToken: string;
 };
 
+export type RegistryAccess = {
+  login(session: Pick<RemoteSession, "run">, credentials: string): Promise<void>;
+  pull(session: Pick<RemoteSession, "run">, credentials: string, image: string): Promise<void>;
+};
+
 function containerNames(projectId: string) {
   if (!uuid.test(projectId)) throw new Error("Identificador remoto inválido.");
   const current = `terabits-${projectId}`;
@@ -105,12 +110,64 @@ class RemoteSession {
     if (await this.inspect(name)) await this.run(["docker", "rm", "-f", name]);
   }
 
+  async restore(current: string, backup: string) {
+    const active = await this.inspect(current);
+    if (active) {
+      if (!active.running) await this.run(["docker", "start", current]);
+      return;
+    }
+    const saved = await this.inspect(backup);
+    if (!saved) return;
+    await this.run(["docker", "rename", backup, current]);
+    if (!saved.running) await this.run(["docker", "start", current]);
+  }
+
+  private respondsHttp(port: number) {
+    return new Promise<boolean>((resolve) => {
+      let finished = false;
+      const timer = setTimeout(() => {
+        finished = true;
+        resolve(false);
+      }, 2000);
+      this.client.forwardOut("127.0.0.1", 0, "127.0.0.1", port, (error, stream) => {
+        if (finished) {
+          stream?.destroy();
+          return;
+        }
+        if (error) {
+          clearTimeout(timer);
+          resolve(false);
+          return;
+        }
+        clearTimeout(timer);
+        let header = "";
+        const finish = (accepted: boolean) => {
+          if (finished) return;
+          finished = true;
+          clearTimeout(channelTimeout);
+          stream.destroy();
+          resolve(accepted);
+        };
+        const channelTimeout = setTimeout(() => finish(false), 2000);
+        stream.on("data", (data: Buffer) => {
+          header += data.subarray(0, 1024).toString("latin1");
+          if (header.includes("\n") || header.length >= 1024) {
+            finish(/^HTTP\/\d(?:\.\d)? [234]\d{2}\b/.test(header));
+          }
+        });
+        stream.once("error", () => finish(false));
+        stream.once("close", () => finish(false));
+        // A single request to this port avoids following redirects issued by the application.
+        stream.write(`GET / HTTP/1.0\r\nHost: localhost:${port}\r\nConnection: close\r\n\r\n`);
+      });
+    });
+  }
+
   async waitHealthy(name: string, port: number, deadline: number) {
     const until = Math.min(deadline, Date.now() + HEALTH_TIMEOUT_MS);
     while (Date.now() < until) {
       if (!(await this.inspect(name))?.running) throw new Error("O contêiner parou antes de responder.");
-      const response = await this.exec(["wget", "-S", "-O", "/dev/null", "-T", "2", `http://127.0.0.1:${port}/`]);
-      if (/HTTP\/\d(?:\.\d)? [234]\d{2}\b/.test(response.output)) return;
+      if (await this.respondsHttp(port)) return;
       await sleep(500);
     }
     throw new Error("O contêiner não respondeu HTTP dentro do prazo.");
@@ -127,7 +184,17 @@ class RemoteSession {
 }
 
 export class SshClient implements DeploymentVps {
-  constructor(private readonly config: SshConfig) {}
+  private readonly registry: RegistryAccess;
+
+  constructor(private readonly config: SshConfig, registry?: RegistryAccess) {
+    this.registry = registry ?? {
+      login: async (session, credentials) => {
+        await session.run(["docker", "--config", credentials, "login", "ghcr.io", "--username", config.ghcrUsername, "--password-stdin"],
+          `${config.ghcrReadToken}\n`);
+      },
+      pull: async (session, credentials, image) => { await session.run(["docker", "--config", credentials, "pull", image]); },
+    };
+  }
 
   private async remote<T>(deadline: number, work: (session: RemoteSession) => Promise<T>): Promise<T> {
     const client = new ssh2.Client();
@@ -166,11 +233,10 @@ export class SshClient implements DeploymentVps {
       await session.run(["chmod", "700", directory]);
       await session.run(["mkdir", "-p", "-m", "700", credentials]);
       try {
-        await session.run(["docker", "--config", credentials, "login", "ghcr.io", "--username", this.config.ghcrUsername, "--password-stdin"],
-          `${this.config.ghcrReadToken}\n`);
+        await this.registry.login(session, credentials);
         await session.run(["rm", "-f", "--", envFile]);
         await session.writeEnv(envFile, environment);
-        await session.run(["docker", "--config", credentials, "pull", target.image]);
+        await this.registry.pull(session, credentials, target.image);
         await session.run(["rm", "-rf", "--", credentials]);
         const imageId = await session.run(["docker", "image", "inspect", "--format", "{{.Id}}", target.image]);
         if (!/^sha256:[a-f0-9]{64}$/.test(imageId)) throw new Error("Imagem baixada inválida.");
@@ -182,6 +248,14 @@ export class SshClient implements DeploymentVps {
         if (!port) throw new Error("Porta temporária inválida.");
         await session.waitHealthy(names.candidate, Number(port), deadline);
         await session.removeContainer(names.candidate);
+
+        // Keep the previous instance until the replacement has passed its probe.
+        await session.restore(names.current, names.backup);
+        if (await session.inspect(names.current)) {
+          await session.removeContainer(names.backup);
+          await session.run(["docker", "rename", names.current, names.backup]);
+          await session.run(["docker", "stop", "--time", "10", names.backup]);
+        }
         await session.startContainer(names.current, target, envFile, imageId, `${target.externalPort}:${target.internalPort}`);
         await session.waitHealthy(names.current, target.externalPort, deadline);
       } finally {
@@ -196,6 +270,7 @@ export class SshClient implements DeploymentVps {
       await session.removeContainer(names.candidate);
       const current = await session.inspect(names.current);
       if (current?.deployment === target.deploymentId) await session.removeContainer(names.current);
+      await session.restore(names.current, names.backup);
       const directory = posix.join(await session.projectDirectory(target.projectId), target.deploymentId);
       await session.run(["rm", "-rf", "--", directory]);
     });
@@ -204,10 +279,11 @@ export class SshClient implements DeploymentVps {
   async remove(projectId: string) {
     const names = containerNames(projectId);
     await this.remote(Date.now() + 25_000, async (session) => {
+      const directory = await session.projectDirectory(projectId);
       await session.removeContainer(names.candidate);
+      await session.run(["rm", "-rf", "--", directory]);
       await session.removeContainer(names.backup);
       await session.removeContainer(names.current);
-      await session.run(["rm", "-rf", "--", await session.projectDirectory(projectId)]);
     });
   }
 }

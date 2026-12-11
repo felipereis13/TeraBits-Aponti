@@ -1,4 +1,5 @@
 import { DomainError } from "../../errors/domain.error.js";
+import type { DeploymentVps } from "../deployments/deploy-orchestrator.js";
 import type { GithubService } from "../github/github.service.js";
 import type { CreateProjectDto, UpdateProjectDto } from "./dto/project.dto.js";
 import type { ProjectType } from "./project-types.js";
@@ -30,6 +31,7 @@ export class ProjectsService {
   constructor(
     private readonly repository: ProjectsRepository,
     private readonly github: GithubService,
+    private readonly vps?: Pick<DeploymentVps, "remove">,
   ) {}
 
   list(userId: string) {
@@ -63,16 +65,26 @@ export class ProjectsService {
       await this.verifyBranch(userId, repositorio, branch);
     }
 
-    const project = await this.repository.update(userId, current, { ...input, ...settings, repositorio, branch, tipo });
-    if (!project) {
-      await this.find(userId, id);
-      throw new DomainError("PROJECT_CHANGED", "O projeto mudou durante a edição. Recarregue e tente novamente.");
-    }
-    return project;
+    const result = await this.repository.update(userId, current, { ...input, ...settings, repositorio, branch, tipo });
+    if (result.status === "missing") throw new DomainError("NOT_FOUND", "Projeto não encontrado.");
+    if (result.status === "active") throw new DomainError("DEPLOYMENT_ACTIVE", "Aguarde o deployment ativo antes de editar o projeto.");
+    if (result.status === "changed") throw new DomainError("PROJECT_CHANGED", "O projeto mudou durante a edição. Recarregue e tente novamente.");
+    return result.project;
   }
 
   async delete(userId: string, id: string) {
-    if (!(await this.repository.delete(userId, id))) throw new DomainError("NOT_FOUND", "Projeto não encontrado.");
+    const vps = this.vps;
+    const cleanup = vps && (async () => {
+      try {
+        await vps.remove(id);
+      } catch {
+        throw new DomainError("PROJECT_SSH_CLEANUP_FAILED", "A limpeza na VPS não foi confirmada. O projeto e a porta continuam reservados.");
+      }
+    });
+    const result = await this.repository.delete(userId, id, cleanup);
+    if (result === "missing") throw new DomainError("NOT_FOUND", "Projeto não encontrado.");
+    if (result === "active") throw new DomainError("DEPLOYMENT_ACTIVE", "Aguarde o deployment ativo antes de excluir o projeto.");
+    if (result === "ssh_unavailable") throw new DomainError("PROJECT_SSH_CLEANUP_FAILED", "Configure o acesso à VPS antes de excluir o projeto.");
   }
 
   private async verifyBranch(userId: string, repositorio: string, branch: string) {
