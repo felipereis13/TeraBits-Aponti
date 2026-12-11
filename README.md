@@ -64,6 +64,16 @@ Use o [`.env.example`](.env.example) como referência para as credenciais locais
 
 Abra a interface, crie uma conta e entre para acessar o dashboard. Use **Sair** para encerrar a sessão no navegador.
 
+Para publicar um projeto, configure a instalação do GitHub App no repositório do workflow e o acesso à VPS usando o `.env.example`. Use o mesmo `GHCR_NAMESPACE` no servidor e em **Settings → Secrets and variables → Actions → Variables** no GitHub. A credencial do GHCR precisa de acesso de leitura aos pacotes.
+
+Inicie a VPS simulada com `docker compose up -d --build vps-simulada`. Para confirmar o fingerprint da chave de host usado em `SSH_HOST_FINGERPRINT`, execute:
+
+```powershell
+docker compose exec -T vps-simulada ssh-keygen -lf /var/lib/terabits/ssh/etc/ssh/ssh_host_ed25519_key.pub
+```
+
+No Terabits, conecte o GitHub, cadastre o projeto com a porta interna que o app usa e clique em **Fazer Deploy**. Acompanhe o status na tela do projeto. Quando aparecer **Online**, abra o link `http://localhost:<portaExterna>`. Uma falha mostra o motivo na tela e conserva o link da versão anterior quando houver uma ativa.
+
 Para verificar o Docker da VPS simulada, use a porta de `VPS_SSH_PORT` caso tenha alterado o padrão.
 
 ```powershell

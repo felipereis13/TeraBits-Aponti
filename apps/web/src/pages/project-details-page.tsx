@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { api, HttpError, type EnvVar, type Project } from "../http";
 import { useSession } from "../session";
+import { DeploymentPanel } from "./deployment-panel";
 import { ProjectForm } from "./project-form";
 
 const actionClass = "rounded-lg border border-forest-800 px-3 py-2 text-sm font-semibold hover:border-mint-300 disabled:opacity-50";
@@ -115,7 +116,7 @@ function ProjectDetails({ token, projectId, edit }: { token: string; projectId: 
   }, [projectId, token]);
 
   async function remove() {
-    if (!project || deleting || !window.confirm(`Excluir “${project.nome}” e suas variáveis?`)) return;
+    if (!project || deleting || !window.confirm(`Excluir “${project.nome}”, seus deploys e suas variáveis?`)) return;
     setDeleting(true);
     setError("");
     try {
@@ -147,6 +148,7 @@ function ProjectDetails({ token, projectId, edit }: { token: string; projectId: 
         <div><dt className="text-sm text-concrete-300">Porta externa</dt><dd>{project.portaExterna}</dd></div>
       </dl>
       {error && <p role="alert">{error}</p>}
+      <DeploymentPanel token={token} project={project} />
       <EnvVarsPanel token={token} projectId={projectId} />
     </section>
   );

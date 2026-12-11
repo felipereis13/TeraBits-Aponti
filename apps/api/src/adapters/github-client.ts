@@ -17,6 +17,15 @@ const repositorySchema = z.object({
   default_branch: z.string(),
 });
 const branchSchema = z.object({ name: z.string().min(1) });
+const runSchema = z.object({
+  id: z.int().positive(), display_title: z.string(), status: z.string(), conclusion: z.string().nullable(),
+});
+export type WorkflowRun = z.infer<typeof runSchema>;
+export type BuildWorkflowConfig = { owner: string; repo: string; workflow: string; ref: string; installationId: bigint };
+export type BuildInputs = {
+  owner: string; repo: string; ref: string; tipo: string; installationId: string; imagem: string; tag: string;
+  pastaDeSaida: string; comandoDeInicio: string; pastaRaiz: string;
+};
 
 export type GithubConfig = {
   appId: string;
@@ -85,7 +94,7 @@ export class GithubClient {
       .map((installation) => ({ id: installation.id, accountLogin: installation.account.login }));
   }
 
-  async installationToken(installationId: bigint) {
+  async installationToken(installationId: bigint, workflowRepo?: string) {
     const now = Math.floor(Date.now() / 1000);
     const jwt = await new SignJWT({})
       .setProtectedHeader({ alg: "RS256" })
@@ -99,10 +108,86 @@ export class GithubClient {
       {
         method: "POST",
         headers: { ...this.apiHeaders(jwt), "Content-Type": "application/json" },
-        body: JSON.stringify({ permissions: { contents: "read", metadata: "read" } }),
+        body: JSON.stringify(workflowRepo
+          ? { repositories: [workflowRepo], permissions: { actions: "write" } }
+          : { permissions: { contents: "read", metadata: "read" } }),
       },
     );
     return value.token;
+  }
+
+  private workflowPath(config: BuildWorkflowConfig) {
+    return `/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}/actions`;
+  }
+
+  async dispatchBuild(config: BuildWorkflowConfig, inputs: BuildInputs) {
+    const token = await this.installationToken(config.installationId, config.repo);
+    const url = new URL(`${this.workflowPath(config)}/workflows/${encodeURIComponent(config.workflow)}/dispatches`, apiOrigin);
+    const response = await this.fetchResponse(url, {
+      method: "POST",
+      headers: { ...this.apiHeaders(token), "Content-Type": "application/json" },
+      body: JSON.stringify({ ref: config.ref, inputs }),
+    });
+    if (response.status === 204) return null;
+    const result = z.object({ workflow_run_id: z.int().positive() }).safeParse(await response.json().catch(() => null));
+    if (!result.success) return null;
+    return BigInt(result.data.workflow_run_id);
+  }
+
+  async findBuildRun(config: BuildWorkflowConfig, tag: string, startedAt: Date) {
+    const token = await this.installationToken(config.installationId, config.repo);
+    const params = new URLSearchParams({
+      event: "workflow_dispatch", created: `>=${new Date(startedAt.getTime() - 60_000).toISOString()}`,
+    });
+    const path = `${this.workflowPath(config)}/workflows/${encodeURIComponent(config.workflow)}/runs?${params}`;
+    const pages = await this.pages(path, token, z.object({ workflow_runs: z.array(runSchema) }));
+    const run = pages.flatMap(({ workflow_runs }) => workflow_runs).find(({ display_title }) => display_title === `Build ${tag}`);
+    return run ? BigInt(run.id) : null;
+  }
+
+  async buildRun(config: BuildWorkflowConfig, runId: bigint) {
+    const token = await this.installationToken(config.installationId, config.repo);
+    const url = new URL(`${this.workflowPath(config)}/runs/${runId}`, apiOrigin);
+    return (await this.request(url, runSchema, { headers: this.apiHeaders(token) })).value;
+  }
+
+  async hasLanguageFailure(config: BuildWorkflowConfig, runId: bigint) {
+    const token = await this.installationToken(config.installationId, config.repo);
+    const root = this.workflowPath(config);
+    const jobs = await this.pages(`${root}/runs/${runId}/jobs`, token, z.object({
+      jobs: z.array(z.object({
+        id: z.int().positive(), name: z.string(),
+        steps: z.array(z.object({ name: z.string(), number: z.int().positive() })).optional(),
+      })),
+    }));
+    const job = jobs.flatMap((page) => page.jobs).find(({ name }) => name === "Build e publicação");
+    const step = job?.steps?.find(({ name }) => name === "Executar pack build");
+    if (!job) return false;
+    const url = new URL(`${root}/jobs/${job.id}/${step ? `steps/${step.number}/` : ""}logs`, apiOrigin);
+    const response = await this.fetcher(url, {
+      headers: this.apiHeaders(token), redirect: "manual", signal: AbortSignal.timeout(10_000),
+    });
+    const location = response.headers.get("location");
+    if (response.status !== 302 || !location?.startsWith("https://")) return false;
+    const logs = await this.fetcher(location, { redirect: "error", signal: AbortSignal.timeout(10_000) });
+    if (!logs.ok || !logs.body) return false;
+    const reader = logs.body.getReader();
+    const decoder = new TextDecoder();
+    let recent = "";
+    let size = 0;
+    try {
+      while (size < 8 * 1024 * 1024) {
+        const { done, value } = await reader.read();
+        if (done) return false;
+        size += value.byteLength;
+        recent += decoder.decode(value, { stream: true });
+        if (recent.includes("LINGUAGEM_NAO_DETECTADA: escolha o tipo manualmente ou informe a pasta raiz")) return true;
+        recent = recent.slice(-160);
+      }
+      return false;
+    } finally {
+      await reader.cancel().catch(() => undefined);
+    }
   }
 
   async repositories(token: string) {
@@ -141,6 +226,13 @@ export class GithubClient {
   }
 
   private async request<T>(url: URL, schema: z.ZodType<T>, init: RequestInit) {
+    const response = await this.fetchResponse(url, init);
+    const result = schema.safeParse(await response.json().catch(() => null));
+    if (!result.success) throw new GithubRequestError();
+    return { value: result.data, hasNext: /;\s*rel="next"/i.test(response.headers.get("Link") ?? "") };
+  }
+
+  private async fetchResponse(url: URL, init: RequestInit) {
     const headers = new Headers(init.headers);
     headers.set("Accept", url.origin === apiOrigin ? "application/vnd.github+json" : "application/json");
     let response: Response;
@@ -155,8 +247,6 @@ export class GithubClient {
       throw new GithubRequestError();
     }
     if (!response.ok) throw new GithubRequestError(response.status);
-    const result = schema.safeParse(await response.json().catch(() => null));
-    if (!result.success) throw new GithubRequestError();
-    return { value: result.data, hasNext: /;\s*rel="next"/i.test(response.headers.get("Link") ?? "") };
+    return response;
   }
 }

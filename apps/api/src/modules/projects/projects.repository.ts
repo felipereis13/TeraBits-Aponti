@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from "../../generated/prisma/client.js";
+import { hasActiveDeployment, lockOwnedProject } from "../deployments/deployments.repository.js";
 
 const projectSelect = {
   id: true,
@@ -52,20 +53,30 @@ export class ProjectsRepository {
 
   async update(userId: string, previous: ProjectRecord, settings: Partial<ProjectSettings>) {
     try {
-      const { id, repositorio, branch, tipo, pastaDeSaida, comandoDeInicio } = previous;
-      return await this.db.project.update({
-        where: { id, userId, repositorio, branch, tipo, pastaDeSaida, comandoDeInicio },
-        data: settings,
-        select: projectSelect,
+      return await this.db.$transaction(async (tx) => {
+        const { id, repositorio, branch, tipo, pastaDeSaida, comandoDeInicio, pastaRaiz, portaInterna } = previous;
+        if (!await lockOwnedProject(tx, userId, id)) return { status: "missing" } as const;
+        if (await hasActiveDeployment(tx, id)) return { status: "active" } as const;
+        const project = await tx.project.update({
+          where: { id, userId, repositorio, branch, tipo, pastaDeSaida, comandoDeInicio, pastaRaiz, portaInterna },
+          data: settings, select: projectSelect,
+        });
+        return { status: "updated", project } as const;
       });
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") return null;
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") return { status: "changed" } as const;
       throw error;
     }
   }
 
-  async delete(userId: string, id: string) {
-    const result = await this.db.project.deleteMany({ where: { id, userId } });
-    return result.count === 1;
+  delete(userId: string, id: string, cleanup?: () => Promise<void>) {
+    return this.db.$transaction(async (tx) => {
+      if (!await lockOwnedProject(tx, userId, id)) return "missing";
+      if (await hasActiveDeployment(tx, id)) return "active";
+      if (cleanup) await cleanup();
+      else if (await tx.deployment.findFirst({ where: { projectId: id }, select: { id: true } })) return "ssh_unavailable";
+      await tx.project.delete({ where: { id, userId }, select: { id: true } });
+      return "removed";
+    }, { timeout: 35_000 });
   }
 }

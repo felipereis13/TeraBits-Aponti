@@ -51,6 +51,21 @@ export interface ProjectType {
   testado: boolean;
 }
 
+export interface Deployment {
+  id: string;
+  tipo: "DEPLOY" | "ROLLBACK";
+  status: "QUEUED" | "BUILDING" | "DEPLOYING" | "ONLINE" | "FAILED";
+  imageTag: string;
+  motivoDaFalha: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+export interface DeploymentStatus {
+  atual: Deployment | null;
+  online: Deployment | null;
+}
+
 export interface EnvVar {
   id: string;
   key: string;
@@ -123,6 +138,10 @@ export const api = {
     request<Project>(`/projects/${encodeURIComponent(projectId)}`, { token, body, method: "PATCH" }),
   deleteProject: (token: string, projectId: string) =>
     request<void>(`/projects/${encodeURIComponent(projectId)}`, { token, method: "DELETE" }),
+  deployProject: (token: string, projectId: string) =>
+    request<Deployment>(`/projects/${encodeURIComponent(projectId)}/deploy`, { token, method: "POST" }),
+  deploymentStatus: (token: string, projectId: string, signal: AbortSignal) =>
+    request<DeploymentStatus>(`/projects/${encodeURIComponent(projectId)}/deployments/status`, { token, signal }),
   envVars: (token: string, projectId: string, signal: AbortSignal) =>
     request<EnvVar[]>(`/projects/${encodeURIComponent(projectId)}/env-vars`, { token, signal }),
   upsertEnvVar: (token: string, projectId: string, body: { key: string; value: string }) =>

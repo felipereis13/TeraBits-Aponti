@@ -33,11 +33,11 @@ export function validateInputs(env) {
     INPUT_TIPO: tipo = '', INPUT_INSTALLATION_ID: installationId = '',
     INPUT_IMAGEM: imagem = '', INPUT_TAG: tag = '', INPUT_PASTA_DE_SAIDA: pastaDeSaida = '',
     INPUT_COMANDO_DE_INICIO: comandoDeInicio = '', INPUT_PASTA_RAIZ: pastaRaiz = '',
-    GITHUB_REPOSITORY_OWNER: namespace = '',
+    GHCR_NAMESPACE: namespace = '',
   } = env;
   const account = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/;
   assertFormat(owner, account, 39, 'owner');
-  assertFormat(namespace, account, 39, 'namespace');
+  assertFormat(namespace, /^[a-z0-9]+(?:-[a-z0-9]+)*$/, 39, 'GHCR_NAMESPACE');
   assertFormat(repo, /^[A-Za-z0-9_.-]+$/, 100, 'repo');
   if (repo === '.' || repo === '..') throw new Error('Input inválido: repo.');
   assertFormat(ref, /^[A-Za-z0-9_][A-Za-z0-9_./-]*$/, 255, 'ref');
@@ -59,6 +59,6 @@ export function validateInputs(env) {
   if (tipo !== 'STATIC' && pastaDeSaida) throw new Error('pastaDeSaida é exclusiva de STATIC.');
   return {
     owner, repo, ref, tipo, installationId, pastaDeSaida, pastaRaiz, comandoDeInicio,
-    image: `ghcr.io/${namespace.toLowerCase()}/${imagem}:${tag}`,
+    image: `ghcr.io/${namespace}/${imagem}:${tag}`,
   };
 }

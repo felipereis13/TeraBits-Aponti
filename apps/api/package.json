@@ -10,7 +10,8 @@
     "start": "node dist/server.js",
     "db:migrate": "prisma migrate deploy",
     "lint": "node ../web/node_modules/eslint/bin/eslint.js --config eslint.config.js --ignore-pattern src/generated/ \"src/**/*.ts\" \"test/**/*.ts\" prisma.config.ts",
-    "test": "node scripts/test.mjs"
+    "test": "node scripts/test.mjs",
+    "test:vps": "node scripts/test.mjs --vps"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.0.0",
@@ -19,11 +20,13 @@
     "express": "^5.1.0",
     "jose": "^6.1.0",
     "pg": "^8.16.0",
+    "ssh2": "^1.17.0",
     "zod": "^4.1.0"
   },
   "devDependencies": {
     "@types/express": "^5.0.0",
     "@types/node": "^22.0.0",
+    "@types/ssh2": "^1.15.6",
     "@types/supertest": "^6.0.0",
     "prisma": "^7.0.0",
     "supertest": "^7.1.0",

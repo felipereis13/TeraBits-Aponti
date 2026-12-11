@@ -3,6 +3,7 @@ generator client {
   output              = "../src/generated/prisma"
   moduleFormat        = "esm"
   importFileExtension = "js"
+  previewFeatures     = ["partialIndexes"]
 }
 
 datasource db {
@@ -45,8 +46,41 @@ model Project {
   pastaRaiz      String?
   user           User        @relation(fields: [userId], references: [id], onDelete: Cascade)
   envVars        EnvVar[]
+  deployments    Deployment[]
 
   @@index([userId])
+}
+
+enum DeploymentType {
+  DEPLOY
+  ROLLBACK
+}
+
+enum DeploymentStatus {
+  QUEUED
+  BUILDING
+  DEPLOYING
+  ONLINE
+  FAILED
+}
+
+model Deployment {
+  id                String           @id @default(uuid()) @db.Uuid
+  projectId         String           @db.Uuid
+  tipo              DeploymentType
+  status            DeploymentStatus @default(QUEUED)
+  imageTag          String           @unique
+  runId             BigInt?          @unique
+  motivoDaFalha     String?
+  startedAt         DateTime         @default(now()) @db.Timestamptz(3)
+  finishedAt        DateTime?        @db.Timestamptz(3)
+  dispatchStartedAt DateTime?        @db.Timestamptz(3)
+  deployStartedAt   DateTime?        @db.Timestamptz(3)
+  project           Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId], map: "Deployment_one_active_per_project", where: raw("(status = ANY (ARRAY['QUEUED'::\"DeploymentStatus\", 'BUILDING'::\"DeploymentStatus\", 'DEPLOYING'::\"DeploymentStatus\"]))"))
+  @@index([projectId, startedAt])
+  @@index([status, startedAt])
 }
 
 model EnvVar {

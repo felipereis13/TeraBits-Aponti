@@ -100,7 +100,7 @@ test('AUTO reúne overrides de versão, sem selecionar buildpack', (t) => {
 
 const validInputs = {
   INPUT_OWNER: 'felipereis13', INPUT_REPO: 'repo', INPUT_REF: 'main', INPUT_TIPO: 'NODE',
-  INPUT_INSTALLATION_ID: '1', INPUT_IMAGEM: 'repo', INPUT_TAG: 'Deploy_01', GITHUB_REPOSITORY_OWNER: 'FelipeReis13',
+  INPUT_INSTALLATION_ID: '1', INPUT_IMAGEM: 'repo', INPUT_TAG: 'Deploy_01', GHCR_NAMESPACE: 'felipereis13',
 };
 
 test('valida fronteiras de ref, caminhos, argumentos, instalação e endereço de publicação', () => {
@@ -109,6 +109,7 @@ test('valida fronteiras de ref, caminhos, argumentos, instalação e endereço d
     ['INPUT_OWNER', 'a,b'], ['INPUT_REPO', '..'], ['INPUT_REF', 'main..topic'],
     ['INPUT_REF', 'refs/pull/1/head'], ['INPUT_TIPO', 'node'], ['INPUT_INSTALLATION_ID', '0'],
     ['INPUT_IMAGEM', 'outro/repo'], ['INPUT_TAG', 'tag\nsecond=1'], ['INPUT_PASTA_RAIZ', 'apps/../api'],
+    ['GHCR_NAMESPACE', 'FelipeReis13'], ['GHCR_NAMESPACE', ''],
     ['INPUT_COMANDO_DE_INICIO', 'npm start; echo secret'],
   ]) assert.throws(() => validateInputs({ ...validInputs, [field]: value }));
   assert.deepEqual(startupTokens('node index.js --port=$PORT'), ['node', 'index.js', '--port=$PORT']);
