@@ -17,8 +17,18 @@ import { DeploymentsRepository } from "../src/modules/deployments/deployments.re
 import { EnvVarCrypto, parseEnvVarMasterKey } from "../src/modules/env-vars/env-var-crypto.js";
 import { ProjectsRepository } from "../src/modules/projects/projects.repository.js";
 
-const root = fileURLToPath(new URL("../../../", import.meta.url));
+const root = process.env.TERABITS_TEST_ROOT ?? fileURLToPath(new URL("../../../", import.meta.url));
+const registryHost = process.env.TERABITS_TEST_REGISTRY ?? "127.0.0.1:5000";
+if (!/^127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(registryHost) || Number(registryHost.split(":")[1]) > 65535) {
+  throw Error("Use um registry local com porta valida.");
+}
+const registryName = `registry-${randomUUID()}`;
+let registryStarted = false;
+function localTag(image: string) {
+  return image.replace("ghcr.io/", registryHost + "/");
+}
 const prefix = `terabits-vps-test-${randomUUID()}`;
+const newer = `${prefix}:newer`;
 const good = `${prefix}:good`;
 const broken = `${prefix}:broken`;
 const signature = randomUUID();
@@ -69,20 +79,28 @@ beforeAll(async () => {
       const fixture = images.get(image);
       if (!fixture) throw new Error("A tag de teste não foi preparada.");
       expect(await session.run(["stat", "-c", "%a", posix.join(posix.dirname(directory), ".env")])).toBe("600");
-      await session.run(["docker", "tag", fixture, image]);
+      await session.run(["docker", "pull", localTag(image)]);
+      await session.run(["docker", "tag", localTag(image), image]);
     },
   };
   vps = new SshClient(sshConfig, registry);
   db = createDatabase(database);
   app = await createApp(db, secret, undefined, key, vps);
 
-  const launch = 'test -n "$TEST_VAR" && test "$PORT" = "$SERVER_PORT" && mkdir -p /tmp/www && echo configured >/tmp/www/index.html && exec httpd -f -p "$PORT" -h /tmp/www';
+  docker(["run", "-d", "--name", registryName, "-p", registryHost + ":5000", "registry:2"]);
+  registryStarted = true;
+  const launch = 'test -n "$TEST_VAR" && test "$PORT" = "$SERVER_PORT" && mkdir -p /tmp/www && echo erro-stderr >&2 && echo configured >/tmp/www/index.html && exec httpd -f -p "$PORT" -h /tmp/www';
   docker(["build", "-t", good, "-"], `FROM busybox:1.37\nCMD ${JSON.stringify(["sh", "-ec", launch])}\n`);
+  docker(["build", "-t", newer, "-"], `FROM busybox:1.37\nCMD ${JSON.stringify(["sh", "-ec", launch.replace("echo configured", "echo configured-v2")])}\n`);
   docker(["build", "-t", broken, "-"], 'FROM busybox:1.37\nCMD ["sh","-c","exit 3"]\n');
 });
 
 afterAll(async () => {
-  for (const image of [...images.keys(), good, broken]) {
+  if (registryStarted) docker(["rm", "-fv", registryName]);
+  for (const image of images.keys()) {
+    try { docker(["image", "rm", localTag(image)]); } catch { /* Falha antes do push. */ }
+  }
+  for (const image of [...images.keys(), good, newer, broken]) {
     try { docker(["image", "rm", image]); } catch { /* Fixture absent or still in use after a test error. */ }
   }
   await db?.$disconnect();
@@ -111,12 +129,18 @@ it("ativa o candidato, mantém o anterior em falha, protege a exclusão ativa e 
       .send({ key: "TEST_VAR", value: signature }).expect(200);
     async function deploy(fixture: string) {
       const attempt = await request(app).post(`${url}/deploy`).auth(token, { type: "bearer" }).expect(202);
-      images.set(`ghcr.io/terabits/project-${project.id}:${attempt.body.imageTag}`, fixture);
+      const image = `ghcr.io/terabits/project-${project.id}:${attempt.body.imageTag}`;
+      images.set(image, fixture);
+      docker(["tag", fixture, localTag(image)]);
+      docker(["push", localTag(image)]);
+      docker(["image", "rm", localTag(image)]);
       await request(app).delete(url).auth(token, { type: "bearer" }).expect(409);
       for (let index = 0; index < 3; index++) await worker.poll();
       const status = await request(app).get(`${url}/deployments/status`).auth(token, { type: "bearer" }).expect(200);
       return { attempt: status.body.atual, online: status.body.online };
     }
+    const empty = await request(app).get(url + "/logs").auth(token, { type: "bearer" }).expect(200);
+    expect(empty.body).toEqual({ linhas: [] });
     const online = await deploy(good);
     expect(online.attempt.status).toBe("ONLINE");
     const response = () => fetch(`http://127.0.0.1:${project.portaExterna}/`, { signal: AbortSignal.timeout(5_000) });
@@ -125,7 +149,25 @@ it("ativa o candidato, mantém o anterior em falha, protege a exclusão ativa e 
     expect(flags).toBe("unless-stopped 536870912");
     expect(docker(["logs", current])).not.toContain(signature);
     expect(docker(["top", current])).not.toContain(signature);
-    const second = await deploy(good);
+    const read = (path: string) => request(app).get(url + path).auth(token, { type: "bearer" });
+    const rollback = (deploymentId: string) => request(app).post(url + "/rollbacks")
+      .auth(token, { type: "bearer" }).send({ deploymentId });
+    const logResult = await read("/logs").expect(200);
+    expect(logResult.body.linhas).toContainEqual({ instante: expect.stringMatching(/^\d{4}-/), texto: "erro-stderr" });
+    const stranger = { email: "stranger@example.test", password: "Teste-de-isolamento-123" };
+    await request(app).post("/auth/register").send(stranger).expect(201);
+    const strangerLogin = await request(app).post("/auth/login").send(stranger).expect(200);
+    const auth = { type: "bearer" } as const;
+    for (const path of ["/logs", "/deployments", "/deployments/" + online.attempt.id]) {
+      await request(app).get(url + path).auth(strangerLogin.body.token, auth).expect(404);
+    }
+    await request(app).post(url + "/rollbacks").auth(strangerLogin.body.token, auth).send({ deploymentId: online.attempt.id }).expect(404);
+    const another = await projects.create(userId, { ...settings, nome: "Outro", repositorio: "alice/other" });
+    if (another.status !== "created") throw Error("Segundo projeto ausente");
+    await request(app).post(`/projects/${another.project.id}/rollbacks`).auth(token, auth).send({ deploymentId: online.attempt.id }).expect(404);
+    await request(app).delete(`/projects/${another.project.id}`).auth(token, auth).expect(204);
+    const second = await deploy(newer);
+    expect(await (await response()).text()).toContain("configured-v2");
     expect(second.attempt.status).toBe("ONLINE");
     expect(docker(["inspect", "--format", "{{.State.Running}}", `${current}-backup`])).toBe("false");
     const failed = await deploy(broken);
@@ -133,7 +175,26 @@ it("ativa o candidato, mantém o anterior em falha, protege a exclusão ativa e 
     expect(failed.online.id).toBe(second.attempt.id);
     expect(await (await response()).text()).toContain("configured");
 
+    await rollback(failed.attempt.id).expect(400);
+    const failedSteps = (await read("/deployments/" + failed.attempt.id).expect(200)).body.etapas;
+    expect(failedSteps.map((step: { status: string }) => step.status)).toEqual(["SUCESSO", "SUCESSO", "SUCESSO", "FALHA"]);
+    expect(failedSteps[3].mensagemDeErro).toBeTruthy();
+    expect(failedSteps[3].trechoDoLog).toBeTruthy();
+    const builds = runs.size;
+    for (const target of [online.attempt.id, online.attempt.id]) {
+      const attempt = await rollback(target).expect(202);
+      await worker.poll();
+      const detail = (await read("/deployments/" + attempt.body.id).expect(200)).body;
+      expect(detail).toMatchObject({ status: "ONLINE", imageTag: online.attempt.imageTag, gatilho: "ROLLBACK" });
+      expect(await (await response()).text()).toContain("configured");
+      expect(await (await response()).text()).not.toContain("configured-v2");
+      const original = `ghcr.io/terabits/project-${project.id}:${online.attempt.imageTag}`;
+      expect(docker(["ps", "-a", "--filter", `ancestor=${original}`, "--format", "{{.Names}}"])).toBe(current);
+    }
+    expect(runs.size).toBe(builds);
+    expect((await deploy(newer)).attempt.status).toBe("ONLINE");
     const interrupted = await request(app).post(`${url}/deploy`).auth(token, { type: "bearer" }).expect(202);
+    await rollback(online.attempt.id).expect(409);
     await worker.poll();
     await worker.poll();
     docker(["rm", "-f", `${current}-backup`]);
@@ -156,6 +217,8 @@ it("ativa o candidato, mantém o anterior em falha, protege a exclusão ativa e 
 
     const wrongHost = new SshClient({ ...sshConfig, fingerprint: "SHA256:" + "A".repeat(43) });
     const disconnected = await createApp(db, secret, undefined, key, wrongHost);
+    const unavailable = await request(disconnected).get(url + "/logs").auth(token, { type: "bearer" }).expect(502);
+    expect(unavailable.text).not.toContain("127.0.0.1");
     const refused = await request(disconnected).delete(url).auth(token, { type: "bearer" }).expect(409);
     expect(refused.body.error.code).toBe("PROJECT_SSH_CLEANUP_FAILED");
     expect(await (await response()).text()).toContain("configured");
