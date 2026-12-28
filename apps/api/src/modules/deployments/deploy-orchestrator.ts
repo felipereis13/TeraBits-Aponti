@@ -8,18 +8,28 @@ export const DISPATCH_DISCOVERY_MS = 120_000;
 export const DEFAULT_BUILD_TIMEOUT_MS = 25 * 60_000;
 export const DEFAULT_DEPLOY_TIMEOUT_MS = 5 * 60_000;
 
-export type WorkflowClient = Pick<GithubClient, "dispatchBuild" | "findBuildRun" | "buildRun" | "hasLanguageFailure">;
+export type WorkflowClient = Pick<GithubClient, "dispatchBuild" | "findBuildRun" | "buildRun" | "hasLanguageFailure"> & Partial<Pick<GithubClient, "buildLog">>;
 export type ContainerDeployment = {
-  projectId: string; deploymentId: string; image: string; internalPort: number; externalPort: number;
+  projectId: string; deploymentId: string; buildId?: string; image: string; internalPort: number; externalPort: number;
 };
 export type DeploymentVps = {
-  activate(target: ContainerDeployment, environment: string, deadline: number): Promise<void>;
+  activate(target: ContainerDeployment, environment: string, deadline: number, advance?: () => Promise<void>): Promise<void>;
   recover(target: ContainerDeployment, deadline: number): Promise<void>;
+  logs?(projectId: string): Promise<string>;
   remove(projectId: string): Promise<void>;
 };
 export type DeployConfig = {
   workflow: BuildWorkflowConfig; namespace: string; buildTimeoutMs: number; deployTimeoutMs: number;
 };
+
+export function sanitizeLog(raw: string) {
+  return raw.replaceAll(String.fromCharCode(27), "")
+    .replace(/-----BEGIN [^-]+-----[\s\S]*?(?:-----END [^-]+-----|$)/g, "[oculto]")
+    .replace(/^.*(?:authorization|password|secret|token|senha|api[_-]?key|private[_-]?key|[a-z_][a-z_0-9]*=|:\/\/[^/ ]+@).*$/gim, "[oculto]")
+    .replace(/(?:gh[pousr]_|github_pat_|ghs_|eyJ)[\w.-]+/g, "[oculto]")
+    .replace(/[a-zA-Z0-9_+/=-]{32,}/g, "[oculto]")
+    .trim().split(/\r?\n/).slice(-50).join("\n").slice(-8000);
+}
 
 export class DeployOrchestrator {
   private readonly interrupted = new Set<string>();
@@ -80,6 +90,8 @@ export class DeployOrchestrator {
   }
 
   private async dispatch(job: DeploymentJob) {
+    await this.repository.advance(job.id, 1);
+    if (job.imageTag !== `deploy-${job.id}` || job.tipo !== "DEPLOY") return this.fail(job.id, "Build inválido.");
     const installationId = job.project.user.githubConnection?.installationId;
     if (installationId === undefined) return this.fail(job.id, "Conecte o GitHub para fazer deploy.");
     if (Date.now() - job.startedAt.getTime() >= this.config.buildTimeoutMs) {
@@ -89,7 +101,7 @@ export class DeployOrchestrator {
     const [owner, repo] = job.project.repositorio.split("/");
     try {
       const runId = await this.github.dispatchBuild(this.config.workflow, {
-        owner, repo, ref: job.project.branch, tipo: job.project.tipo, installationId: String(installationId),
+        owner, repo, ref: job.commitSha ?? job.project.branch, tipo: job.project.tipo, installationId: String(installationId),
         imagem: `project-${job.projectId}`, tag: job.imageTag, pastaDeSaida: job.project.pastaDeSaida ?? "",
         comandoDeInicio: job.project.comandoDeInicio ?? "", pastaRaiz: job.project.pastaRaiz ?? "",
       });
@@ -107,7 +119,7 @@ export class DeployOrchestrator {
     const elapsed = Date.now() - since.getTime();
     if (elapsed >= this.config.buildTimeoutMs) return this.fail(job.id, "O build excedeu o prazo configurado.");
     if (job.runId === null) {
-      const found = await this.github.findBuildRun(this.config.workflow, job.imageTag, since).catch(() => null);
+      const found = await this.github.findBuildRun(this.config.workflow, job.imageTag!, since).catch(() => null);
       if (found !== null) return this.repository.runFound(job.id, found);
       if (elapsed >= DISPATCH_DISCOVERY_MS) {
         await this.fail(job.id, "O GitHub não confirmou o run. Inicie um novo deploy para tentar novamente.");
@@ -118,14 +130,22 @@ export class DeployOrchestrator {
     if (run?.status !== "completed") return;
     if (run.display_title !== `Build ${job.imageTag}`) return this.fail(job.id, "O run do GitHub não corresponde ao deployment.");
     if (run.conclusion === "success") return this.repository.deploy(job.id, new Date());
-    const languageFailure = await this.github.hasLanguageFailure(this.config.workflow, job.runId).catch(() => false);
-    await this.fail(job.id, languageFailure ? LANGUAGE_FAILURE : "O build falhou. Confira a execução no GitHub Actions.");
+    const log = await this.github.buildLog?.(this.config.workflow, job.runId).catch(() => "");
+    const languageFailure = log ? log.includes("LINGUAGEM_NAO_DETECTADA:") :
+      await this.github.hasLanguageFailure(this.config.workflow, job.runId).catch(() => false);
+    await this.repository.finish(job.id, "FAILED", languageFailure ? LANGUAGE_FAILURE : "O build falhou. Confira a execução no GitHub Actions.", log ? sanitizeLog(log) : null);
   }
 
   private async deploy(job: DeploymentJob) {
+    const build = job.tipo === "ROLLBACK" ? job.rollbackTarget : job;
+    let ordem = job.tipo === "ROLLBACK" ? 1 : 2;
+    await this.repository.advance(job.id, ordem);
+    if (!build || build.tipo !== "DEPLOY" || build.imageTag !== `deploy-${build.id}` ||
+        (job.tipo === "ROLLBACK" && !build.ficouOnlineEm)) return this.fail(job.id, "Imagem inválida.");
     const target: ContainerDeployment = {
+      buildId: build.id,
       projectId: job.projectId, deploymentId: job.id,
-      image: `ghcr.io/${this.config.namespace}/project-${job.projectId}:${job.imageTag}`,
+      image: `ghcr.io/${this.config.namespace}/project-${job.projectId}:${build.imageTag}`,
       internalPort: job.project.portaInterna, externalPort: job.project.portaExterna,
     };
     const deadline = (job.deployStartedAt ?? job.startedAt).getTime() + this.config.deployTimeoutMs;
@@ -144,13 +164,16 @@ export class DeployOrchestrator {
         return `${key}=${value}`;
       });
       environment.push(`PORT=${target.internalPort}`, `SERVER_PORT=${target.internalPort}`, "");
-      await this.vps.activate(target, environment.join("\n"), deadline);
+      await this.vps.activate(target, environment.join("\n"), deadline, () => this.repository.advance(job.id, ++ordem));
       await this.repository.finish(job.id, "ONLINE", null);
-    } catch {
+    } catch (error) {
       await this.vps.recover(target, Date.now() + 20_000).catch(() => {
         console.error("A VPS não confirmou a recuperação do deployment.");
       });
-      await this.fail(job.id, interrupted ? "interrompido" : "Falha ao preparar ou ativar a imagem na VPS.");
+      const reason = interrupted ? "interrompido" : "Falha ao preparar ou ativar a imagem na VPS.";
+      const diagnostic = error instanceof Error && /^(?:O cont|A porta|Imagem baixada|Porta tempor|O comando remoto)/.test(error.message)
+        ? sanitizeLog(error.message) : reason;
+      await this.repository.finish(job.id, "FAILED", reason, diagnostic);
     }
   }
 }

@@ -1,3 +1,4 @@
+import { StringDecoder } from "node:string_decoder";
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -8,6 +9,7 @@ import { probeHttp } from "./http-probe.js";
 export const CONTAINER_MEMORY_LIMIT = "512m";
 const HEALTH_TIMEOUT_MS = 75_000;
 const OUTPUT_LIMIT = 16_384;
+const LOG_LIMIT = 2 * 1024 * 1024;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const namespace = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -30,8 +32,9 @@ function containerNames(projectId: string) {
 function validateTarget(target: ContainerDeployment) {
   const registry = target.image.split("/")[1] ?? "";
   const validPort = (port: number) => Number.isInteger(port) && port >= 1 && port <= 65535;
-  if (!uuid.test(target.deploymentId) || !namespace.test(registry) || registry.length > 39 ||
-      target.image !== `ghcr.io/${registry}/project-${target.projectId}:deploy-${target.deploymentId}` ||
+  const buildId = target.buildId ?? target.deploymentId;
+  if (!uuid.test(buildId) || !uuid.test(target.deploymentId) || !namespace.test(registry) || registry.length > 39 ||
+      target.image !== `ghcr.io/${registry}/project-${target.projectId}:deploy-${buildId}` ||
       !validPort(target.internalPort) || !validPort(target.externalPort)) throw new Error("Destino remoto inválido.");
   return containerNames(target.projectId);
 }
@@ -43,19 +46,21 @@ function shellArgument(value: string) {
 class RemoteSession {
   constructor(private readonly client: Client, private readonly deadline: number) {}
 
-  exec(args: string[], stdin?: string) {
+  exec(args: string[], stdin?: string, limit = OUTPUT_LIMIT) {
     const seconds = Math.ceil((this.deadline - Date.now()) / 1000);
     if (seconds <= 0) return Promise.reject(new Error("O prazo do comando SSH expirou."));
-    const command = ["timeout", `${seconds}s`, ...args].map(shellArgument).join(" ");
+    const base = ["timeout", `${seconds}s`, ...args].map(shellArgument).join(" ");
+    const command = args[0] === "docker" && args[1] === "logs" ? base + " 2>&1" : base;
     return new Promise<{ code: number; output: string }>((resolve, reject) => {
       this.client.exec(command, (error, stream) => {
         if (error) return reject(new Error("Não foi possível executar o comando SSH."));
         let output = "";
-        const capture = (data: Buffer) => { output = (output + data.toString("utf8")).slice(-OUTPUT_LIMIT); };
+        const decoder = new StringDecoder("utf8");
+        const capture = (data: Buffer) => { output = (output + decoder.write(data)).slice(-limit); };
         stream.on("data", capture);
         stream.stderr.on("data", capture);
         stream.once("error", () => reject(new Error("O canal SSH foi interrompido.")));
-        stream.once("close", (code?: number) => resolve({ code: code ?? -1, output }));
+        stream.once("close", (code?: number) => resolve({ code: code ?? -1, output: output + decoder.end() }));
         stream.end(stdin);
       });
     });
@@ -186,7 +191,20 @@ export class SshClient implements DeploymentVps {
     }
   }
 
-  async activate(target: ContainerDeployment, environment: string, deadline: number) {
+  async logs(projectId: string) {
+    const { current } = containerNames(projectId);
+    return this.remote(Date.now() + 12_000, async (session) => {
+      if (!await session.inspect(current)) return "";
+      const result = await session.exec(["docker", "logs", "--tail", "200", "--timestamps", current], undefined, LOG_LIMIT);
+      if (result.code !== 0) {
+        if (/No such container/i.test(result.output)) return "";
+        throw new Error("Logs indisponíveis.");
+      }
+      return result.output;
+    });
+  }
+
+  async activate(target: ContainerDeployment, environment: string, deadline: number, advance?: () => Promise<void>) {
     const names = validateTarget(target);
     await this.remote(deadline, async (session) => {
       const directory = posix.join(await session.projectDirectory(target.projectId), target.deploymentId);
@@ -204,8 +222,10 @@ export class SshClient implements DeploymentVps {
         const imageId = await session.run(["docker", "image", "inspect", "--format", "{{.Id}}", target.image]);
         if (!/^sha256:[a-f0-9]{64}$/.test(imageId)) throw new Error("Imagem baixada inválida.");
 
+        await advance?.();
         await session.removeContainer(names.candidate);
         await session.startContainer(names.candidate, target, envFile, imageId, `127.0.0.1::${target.internalPort}`, true);
+        await advance?.();
         const address = await session.run(["docker", "port", names.candidate, `${target.internalPort}/tcp`]);
         const port = /^127\.0\.0\.1:([0-9]{1,5})$/.exec(address)?.[1];
         if (!port) throw new Error("Porta temporária inválida.");
@@ -221,6 +241,11 @@ export class SshClient implements DeploymentVps {
         }
         await session.startContainer(names.current, target, envFile, imageId, `${target.externalPort}:${target.internalPort}`);
         await session.waitHealthy(names.current, target.externalPort, deadline);
+        if (target.buildId && target.buildId !== target.deploymentId && await session.inspect(names.backup)) {
+          // Repeating a rollback can leave a stopped copy of the same image.
+          const previous = await session.run(["docker", "inspect", "--format", "{{.Image}}", names.backup]);
+          if (previous === imageId) await session.removeContainer(names.backup);
+        }
       } finally {
         await session.run(["rm", "-rf", "--", directory]);
       }
