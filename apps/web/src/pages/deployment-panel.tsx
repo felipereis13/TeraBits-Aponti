@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { DeploymentViews } from "./deployment-views";
 import { api, HttpError, type Deployment, type DeploymentStatus, type Project } from "../http";
 
 const statusText: Record<Deployment["status"], string> = {
@@ -11,6 +12,7 @@ const statusText: Record<Deployment["status"], string> = {
 
 export function DeploymentPanel({ token, project }: { token: string; project: Project }) {
   const { id, portaExterna, tipo } = project;
+  const [selected, setSelected] = useState("");
   const [state, setState] = useState<DeploymentStatus | null>(null);
   const [experimental, setExperimental] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -53,12 +55,13 @@ export function DeploymentPanel({ token, project }: { token: string; project: Pr
   const active = latest?.status === "QUEUED" || latest?.status === "BUILDING" || latest?.status === "DEPLOYING";
   const url = `http://localhost:${portaExterna}`;
 
-  async function deploy() {
+  async function deploy(target?: string) {
     if (active || submitting) return;
     setSubmitting(true);
     setActionError("");
     try {
-      const attempt = await api.deployProject(token, id);
+      const attempt = target ? await api.rollback(token, id, target) : await api.deployProject(token, id);
+      setSelected(attempt.id);
       setState((current) => ({ atual: attempt, online: current?.online ?? null }));
       setRefresh((value) => value + 1);
     } catch (error) {
@@ -97,6 +100,8 @@ export function DeploymentPanel({ token, project }: { token: string; project: Pr
           {latest?.id === state.online.id ? "Abrir aplicativo" : "Abrir versão online"} · {url}
         </a>
       )}
+      <DeploymentViews key={id} token={token} id={id} selected={selected} select={setSelected}
+        busy={active || submitting} rollback={deploy} latest={latest?.status} />
     </section>
   );
 }
