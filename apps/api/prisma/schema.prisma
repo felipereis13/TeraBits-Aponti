@@ -69,7 +69,14 @@ model Deployment {
   projectId         String           @db.Uuid
   tipo              DeploymentType
   status            DeploymentStatus @default(QUEUED)
-  imageTag          String           @unique
+  imageTag          String?          @unique
+  rollbackTargetId  String?          @db.Uuid
+  ficouOnlineEm     DateTime?        @db.Timestamptz(3)
+  gatilho           DeploymentTrigger?
+  commitSha         String?
+  rollbackTarget    Deployment?      @relation("RollbackTarget", fields: [rollbackTargetId, projectId], references: [id, projectId], onDelete: NoAction)
+  rollbacks         Deployment[]     @relation("RollbackTarget")
+  steps             DeploymentStep[]
   runId             BigInt?          @unique
   motivoDaFalha     String?
   startedAt         DateTime         @default(now()) @db.Timestamptz(3)
@@ -79,8 +86,39 @@ model Deployment {
   project           Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@unique([projectId], map: "Deployment_one_active_per_project", where: raw("(status = ANY (ARRAY['QUEUED'::\"DeploymentStatus\", 'BUILDING'::\"DeploymentStatus\", 'DEPLOYING'::\"DeploymentStatus\"]))"))
+  @@unique([id, projectId])
+  @@index([rollbackTargetId])
   @@index([projectId, startedAt])
   @@index([status, startedAt])
+}
+
+enum DeploymentTrigger {
+  PRIMEIRO_DEPLOY
+  DEPLOY_MANUAL
+  ROLLBACK
+}
+
+enum DeploymentStepStatus {
+  PENDENTE
+  EM_ANDAMENTO
+  SUCESSO
+  FALHA
+  NAO_EXECUTADA
+}
+
+model DeploymentStep {
+  id             String               @id @default(uuid()) @db.Uuid
+  deploymentId   String               @db.Uuid
+  ordem          Int
+  nome           String
+  status         DeploymentStepStatus @default(PENDENTE)
+  startedAt      DateTime?            @db.Timestamptz(3)
+  finishedAt     DateTime?            @db.Timestamptz(3)
+  mensagemDeErro String?
+  trechoDoLog    String?
+  deployment     Deployment           @relation(fields: [deploymentId], references: [id], onDelete: Cascade)
+
+  @@unique([deploymentId, ordem])
 }
 
 model EnvVar {
