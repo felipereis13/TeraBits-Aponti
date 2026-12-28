@@ -8,6 +8,9 @@ Plataforma self-service de deploy para pequenas e médias empresas, em construç
 - Configuração de uma VPS simulada com acesso por chave SSH e Docker interno.
 - Cadastro, login, logout e acesso a um dashboard autenticado.
 - Conexão com o GitHub e deploy automatizado em construção.
+- Histórico de versões com origem, duração, etapas e diagnóstico de falhas.
+- Rollback de versões que ficaram online, inclusive a atual, sem novo build.
+- Logs do contêiner com horário, busca local, rolagem automática e tela cheia.
 
 ## Como funciona
 
@@ -88,6 +91,9 @@ try {
 O comando deve terminar com código `0` e listar os contêineres do Docker interno. A lista pode estar vazia.
 
 ## Testes
+
+- Em `apps/web`, `node --test test-deployment-card.mjs` verifica a origem e o gatilho exibidos no cartão.
+- `npm --prefix=apps/api run test:vps` usa a VPS simulada local e inicia `registry:2` no Docker interno. Configure `TERABITS_TEST_SSH_PORT`, `TERABITS_TEST_SSH_USER`, `TERABITS_TEST_SSH_KEY_PATH` e `TERABITS_TEST_SSH_HOST_FINGERPRINT`. O endereço `TERABITS_TEST_REGISTRY` usa `127.0.0.1:5000` por padrão.
 
 - `npm --prefix=apps/api test` executa a suíte de integração com um PostgreSQL isolado.
 - `npm --prefix=apps/web run lint` verifica o código do frontend.
