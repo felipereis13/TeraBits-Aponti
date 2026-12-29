@@ -29,7 +29,7 @@ import { ProjectsService } from "./modules/projects/projects.service.js";
 
 export async function createApp(
   db: PrismaClient, secret: Uint8Array, githubClient?: GithubClient, envVarMasterKey?: Uint8Array,
-  vps?: Pick<DeploymentVps, "remove">,
+  vps?: Pick<DeploymentVps, "remove" | "logs">,
 ) {
   const app = express();
   app.disable("x-powered-by");
@@ -47,7 +47,7 @@ export async function createApp(
   app.use(createAuthRoutes(auth));
   app.use(createGithubRoutes(auth, github));
   app.use(createProjectRoutes(auth, projects));
-  app.use(createDeploymentRoutes(auth, new DeploymentsService(new DeploymentsRepository(db))));
+  app.use(createDeploymentRoutes(auth, new DeploymentsService(new DeploymentsRepository(db), vps, githubClient)));
   app.use(createEnvVarRoutes(auth, envVars));
   app.use((_req, _res, next) => next(new DomainError("NOT_FOUND", "Rota não encontrada.")));
   app.use(errorHandler);

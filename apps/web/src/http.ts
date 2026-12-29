@@ -51,7 +51,19 @@ export interface ProjectType {
   testado: boolean;
 }
 
+export interface DeploymentStep {
+  ordem: number;
+  nome: string;
+  status: "PENDENTE" | "EM_ANDAMENTO" | "SUCESSO" | "FALHA" | "NAO_EXECUTADA";
+  mensagemDeErro: string | null;
+  trechoDoLog: string | null;
+}
+export type LogLine = { instante: string; texto: string };
+
 export interface Deployment {
+  gatilho: "PRIMEIRO_DEPLOY" | "DEPLOY_MANUAL" | "ROLLBACK" | null;
+  commitSha: string | null;
+  ficouOnlineEm: string | null;
   id: string;
   tipo: "DEPLOY" | "ROLLBACK";
   status: "QUEUED" | "BUILDING" | "DEPLOYING" | "ONLINE" | "FAILED";
@@ -138,6 +150,14 @@ export const api = {
     request<Project>(`/projects/${encodeURIComponent(projectId)}`, { token, body, method: "PATCH" }),
   deleteProject: (token: string, projectId: string) =>
     request<void>(`/projects/${encodeURIComponent(projectId)}`, { token, method: "DELETE" }),
+  history: (token: string, id: string, signal: AbortSignal) =>
+    request<Deployment[]>(`/projects/${id}/deployments`, { token, signal }),
+  deployment: (token: string, id: string, deploymentId: string, signal: AbortSignal) =>
+    request<Deployment & { etapas: DeploymentStep[] }>(`/projects/${id}/deployments/${deploymentId}`, { token, signal }),
+  rollback: (token: string, id: string, deploymentId: string) =>
+    request<Deployment>(`/projects/${id}/rollbacks`, { token, body: { deploymentId } }),
+  logs: (token: string, id: string, signal: AbortSignal) =>
+    request<{ linhas: LogLine[] }>(`/projects/${id}/logs`, { token, signal }),
   deployProject: (token: string, projectId: string) =>
     request<Deployment>(`/projects/${encodeURIComponent(projectId)}/deploy`, { token, method: "POST" }),
   deploymentStatus: (token: string, projectId: string, signal: AbortSignal) =>

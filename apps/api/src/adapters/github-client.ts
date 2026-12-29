@@ -120,6 +120,15 @@ export class GithubClient {
     return `/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}/actions`;
   }
 
+  async resolveCommit(installation: bigint, repo: string, branch: string) {
+    const token = await this.installationToken(installation);
+    const path = repo.split("/").map(encodeURIComponent).join("/");
+    const url = new URL(`/repos/${path}/commits/${encodeURIComponent(branch)}`, apiOrigin);
+    return (await this.request(url, z.object({ sha: z.string().regex(/^[0-9a-f]{40}$/) }), {
+      headers: this.apiHeaders(token),
+    })).value.sha;
+  }
+
   async dispatchBuild(config: BuildWorkflowConfig, inputs: BuildInputs) {
     const token = await this.installationToken(config.installationId, config.repo);
     const url = new URL(`${this.workflowPath(config)}/workflows/${encodeURIComponent(config.workflow)}/dispatches`, apiOrigin);
@@ -152,6 +161,10 @@ export class GithubClient {
   }
 
   async hasLanguageFailure(config: BuildWorkflowConfig, runId: bigint) {
+    return (await this.buildLog(config, runId)).includes("LINGUAGEM_NAO_DETECTADA: escolha o tipo manualmente ou informe a pasta raiz");
+  }
+
+  async buildLog(config: BuildWorkflowConfig, runId: bigint) {
     const token = await this.installationToken(config.installationId, config.repo);
     const root = this.workflowPath(config);
     const jobs = await this.pages(`${root}/runs/${runId}/jobs`, token, z.object({
@@ -162,15 +175,15 @@ export class GithubClient {
     }));
     const job = jobs.flatMap((page) => page.jobs).find(({ name }) => name === "Build e publicação");
     const step = job?.steps?.find(({ name }) => name === "Executar pack build");
-    if (!job) return false;
+    if (!job) return "";
     const url = new URL(`${root}/jobs/${job.id}/${step ? `steps/${step.number}/` : ""}logs`, apiOrigin);
     const response = await this.fetcher(url, {
       headers: this.apiHeaders(token), redirect: "manual", signal: AbortSignal.timeout(10_000),
     });
     const location = response.headers.get("location");
-    if (response.status !== 302 || !location?.startsWith("https://")) return false;
+    if (response.status !== 302 || !location?.startsWith("https://")) return "";
     const logs = await this.fetcher(location, { redirect: "error", signal: AbortSignal.timeout(10_000) });
-    if (!logs.ok || !logs.body) return false;
+    if (!logs.ok || !logs.body) return "";
     const reader = logs.body.getReader();
     const decoder = new TextDecoder();
     let recent = "";
@@ -178,13 +191,12 @@ export class GithubClient {
     try {
       while (size < 8 * 1024 * 1024) {
         const { done, value } = await reader.read();
-        if (done) return false;
+        if (done) return recent + decoder.decode();
         size += value.byteLength;
         recent += decoder.decode(value, { stream: true });
-        if (recent.includes("LINGUAGEM_NAO_DETECTADA: escolha o tipo manualmente ou informe a pasta raiz")) return true;
-        recent = recent.slice(-160);
+        recent = recent.slice(-32_000);
       }
-      return false;
+      return recent;
     } finally {
       await reader.cancel().catch(() => undefined);
     }
